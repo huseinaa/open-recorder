@@ -1,4 +1,5 @@
 """open-recorder                    the editor: start screen, projects, timeline, AI
+open-recorder --open DIR         the editor, straight into the project in DIR
 open-recorder --record           the recorder bar alone, saving to the folder chosen on first launch
 open-recorder --check | --shortcut | --selftest | --version"""
 from __future__ import annotations
@@ -15,6 +16,7 @@ def main(argv=None) -> int:
     from . import APP_NAME, __version__
     p = argparse.ArgumentParser(prog="open-recorder",
                                 description=f"{APP_NAME}: screen + webcam recorder and editor for Windows.")
+    p.add_argument("--open", metavar="DIR", help="open the editor straight into the project in this folder")
     p.add_argument("--record", action="store_true", help="open only the recorder bar, without the editor")
     p.add_argument("--output", metavar="DIR", help="with --record: save recordings in this folder this time")
     p.add_argument("--linked", action="store_true", help=argparse.SUPPRESS)  # started by the editor
@@ -52,7 +54,7 @@ def main(argv=None) -> int:
         log.error(f"EDITOR could not start ({e!r}), opening the recorder instead")
         from .recorder.app import run
         return run(args.config, visible=args.visible)
-    return run_editor(args.config, debug=args.debug)
+    return run_editor(args.config, debug=args.debug, open_folder=args.open)
 
 
 if __name__ == "__main__":

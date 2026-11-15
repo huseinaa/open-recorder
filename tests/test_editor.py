@@ -164,3 +164,33 @@ def test_delete_media_takes_clips_and_undo_steps_with_it(server, tmp_path, monke
     key = s.add_paths([str(linked)])[0]
     s.delete_media([key])
     assert linked.exists() and key not in s.project.media  # linked files only leave the project
+
+
+@needs_ffmpeg
+def test_open_at_start_lands_in_the_project(tmp_path):
+    """--open DIR: the project is open before the page asks boot(), so the page skips the start screen."""
+    cfg = Settings.load(tmp_path / "config.json")
+    ctl = Controller(cfg)
+    try:
+        ctl.set_root(str(tmp_path / "root"))
+        folder = tmp_path / "elsewhere" / "Lecture"
+        folder.mkdir(parents=True)
+        assert not ctl.open_at_start(str(folder))  # not a project yet: start screen
+        assert ctl.boot()["open"] is None
+        from open_recorder.project import store
+        from open_recorder.core import Project
+        store.save(folder, Project(name="AIC D1 1 - Test"))
+        assert ctl.open_at_start(str(folder))
+        boot = ctl.boot()
+        assert boot["open"]["name"] == "AIC D1 1 - Test"
+        assert str(folder.resolve()) in cfg.recent  # listed on the start screen next time
+    finally:
+        ctl.server.stop()
+
+
+def test_open_flag_is_parsed(monkeypatch):
+    seen = {}
+    import open_recorder.editor.window as window
+    monkeypatch.setattr(window, "run_editor", lambda config, debug=False, open_folder=None: seen.update(f=open_folder) or 0)
+    from open_recorder.__main__ import main
+    assert main(["--open", "C:/x/y"]) == 0 and seen["f"] == "C:/x/y"

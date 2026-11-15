@@ -59,12 +59,16 @@ def blur_box(clip: Clip, cw: int, ch: int) -> tuple[int, int, int, int]:
 
 
 def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
-          ffmpeg_exe: str = "ffmpeg", audio_bitrate: str = "192k") -> Plan:
+          ffmpeg_exe: str = "ffmpeg", audio_bitrate: str = "192k", video: bool = True, audio: bool = True,
+          frames: int | None = None, audio_args: list[str] | None = None) -> Plan:
+    """video=False: the sound only (no canvas, no picture inputs). audio=False: the picture only.
+    frames: stop after exactly this many frames (a slice of a sliced export)."""
     cw, ch = project.sequence.size
     fps = project.sequence.fps
     total = project.duration
     if total <= 0:
         raise ValueError("there is nothing on the timeline to export")
+    want_video, want_audio = video, audio
 
     inputs: list[list[str]] = []
     chains = [f"color=c=black:s={cw}x{ch}:r={fps}:d={total:.3f},format=yuv420p[base]"]
@@ -83,7 +87,7 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
                 continue
             when = f"enable='between(t,{s:.3f},{e:.3f})'"
             if lane.kind == "blur":
-                if lane.hidden:
+                if lane.hidden or not want_video:
                     continue
                 x, y, w, h = blur_box(clip, cw, ch)
                 chains.append(f"[{base}]split=2[k{n}a][k{n}b];"
@@ -94,8 +98,8 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
             m = project.media.get(clip.media)
             if m is None:
                 continue
-            video = lane.kind == "video" and clip.video and m.has_video and not lane.hidden
-            sound = clip.audio and m.has_audio and not lane.muted
+            video = want_video and lane.kind == "video" and clip.video and m.has_video and not lane.hidden
+            sound = want_audio and clip.audio and m.has_audio and not lane.muted
             if not (video or sound):
                 continue
             if m.kind == "image":
@@ -125,8 +129,13 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
                 sounds.append(f"[a{n}]")
             n += 1
 
-    chains.append(f"[{base}]format=yuv420p[vout]")
-    if len(sounds) > 1:
+    if not want_video:
+        chains = chains[1:]  # no canvas: the sound only
+    else:
+        chains.append(f"[{base}]format=yuv420p[vout]")
+    if not want_audio:
+        pass
+    elif len(sounds) > 1:
         chains.append(f"{''.join(sounds)}amix=inputs={len(sounds)}:normalize=0:dropout_transition=0,"
                       f"apad,atrim=0:{total:.3f}[aout]")
     elif sounds:
@@ -137,7 +146,49 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
     args = [ffmpeg_exe, "-hide_banner", "-y", "-nostdin"]
     for item in inputs:
         args += item
-    args += ["-filter_complex_script", GRAPH_TOKEN, "-map", "[vout]", "-map", "[aout]", *video_args,
-             "-c:a", "aac", "-b:a", audio_bitrate, "-t", f"{total:.3f}", "-movflags", "+faststart",
-             "-progress", "pipe:1", "-nostats", str(out)]
+    args += ["-filter_complex_script", GRAPH_TOKEN]
+    if want_video:
+        args += ["-map", "[vout]", *video_args]
+        if frames:
+            args += ["-frames:v", str(frames)]
+    if want_audio:
+        args += ["-map", "[aout]", *(audio_args or ["-c:a", "aac", "-b:a", audio_bitrate])]
+    else:
+        args += ["-an"]
+    args += ["-t", f"{total:.3f}"]
+    if str(out).lower().endswith(".mp4"):
+        args += ["-movflags", "+faststart"]
+    args += ["-progress", "pipe:1", "-nostats", str(out)]
     return Plan(args=args, graph=";\n".join(chains), masks=masks, duration=total)
+
+
+def slices(project: Project) -> list[tuple[int, int]]:
+    """The timeline cut at every clip's start and end, in frames: inside one slice the same clips
+    are on screen the whole time. A long timeline is exported slice by slice (see runner.py)."""
+    fps = project.sequence.fps
+    marks = {0, round(project.duration * fps)}
+    for _, c in project.clips():
+        if c.duration > 0:
+            marks |= {round(c.start * fps), round(c.end * fps)}
+    marks = sorted(m for m in marks if 0 <= m <= round(project.duration * fps))
+    return [(a, b) for a, b in zip(marks, marks[1:]) if b > a]
+
+
+def sub_project(project: Project, a: int, b: int) -> Project:
+    """Frames a..b of the timeline as a project of its own, starting at 0."""
+    import copy
+    fps = project.sequence.fps
+    t0, t1 = a / fps, b / fps
+    sub = copy.deepcopy(project)
+    for lane in sub.lanes:
+        kept = []
+        for c in lane.clips:
+            s, e = max(c.start, t0), min(c.end, t1)
+            if e - s < 0.5 / fps:
+                continue
+            c.src_in += s - c.start
+            c.src_out = c.src_in + (e - s)
+            c.start = s - t0
+            kept.append(c)
+        lane.clips = kept
+    return sub

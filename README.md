@@ -144,7 +144,8 @@ One beep = recording started (start talking after it). Two beeps = stopped and s
 high beeps = something's wrong (the mic went silent, or the recording broke), and the bar says
 which.
 
-Want just the bar, no editor? `open-recorder --record`.
+Want just the bar, no editor? `open-recorder --record`. Want the editor straight in one project
+(from a script or a shortcut)? `open-recorder --open "C:\path\to\project"`.
 
 ### Editing
 

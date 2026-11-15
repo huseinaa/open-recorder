@@ -14,6 +14,7 @@ from ..core import Project
 from ..export import ExportJob
 from ..logs import log
 from ..project import Library, safe_name
+from ..project.store import is_project
 from .events import Events
 from .jobs import MediaJobs, Transcripts
 from .recorder_link import RecorderLink
@@ -95,6 +96,21 @@ class Controller:
         self.auto_transcribe()
         log.info(f"EDITOR opened {session.folder}")
         return self.state()
+
+    def open_at_start(self, folder: str) -> bool:
+        """--open DIR: open that project before the page loads, so boot() lands in it. A folder that
+        is not a project (or is gone) just leaves the start screen, with a line in the log."""
+        path = Path(folder)
+        if not path.is_dir() or not is_project(path):
+            log.warning(f"EDITOR --open {folder}: not an Open Recorder project, showing the start screen")
+            return False
+        try:
+            self.open(str(path))
+            return True
+        except Exception as e:
+            log.exception(f"EDITOR --open {folder} failed ({e!r}), showing the start screen")
+            self.session = None
+            return False
 
     def create(self, name: str, aspect: str = "16:9") -> dict:
         if not self.root:

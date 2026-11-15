@@ -36,7 +36,7 @@ def _wire_drops(window, ctl: Controller) -> None:
         log.warning(f"EDITOR file drops are off: {e!r}")
 
 
-def run_editor(config_path=None, debug: bool = False) -> int:
+def run_editor(config_path=None, debug: bool = False, open_folder: str | None = None) -> int:
     if not ffmpeg.available():
         from ..recorder.app import _message
         _message("error", f"{APP_NAME} needs ffmpeg and could not find it.\n\nInstall it with:\n"
@@ -45,11 +45,15 @@ def run_editor(config_path=None, debug: bool = False) -> int:
     mutex = single_instance("OpenRecorderEditor")
     if mutex is None:
         from ..recorder.app import _message
-        _message("info", f"The {APP_NAME} editor is already open.")
+        _message("info", f"The {APP_NAME} editor is already open."
+                         + ("\n\nOpen the project from its start screen, or close the editor and try again."
+                            if open_folder else ""))
         return 1
     try:
         cfg = Settings.load(config_path)
         ctl = Controller(cfg, config_path)
+        if open_folder:
+            ctl.open_at_start(open_folder)
         api = Api(ctl, Assistant(ctl))
         size = cfg.editor.get("window") or {}
         window = webview.create_window(
