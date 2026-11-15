@@ -138,6 +138,7 @@ class Project:
     lanes: list[Lane] = field(default_factory=list)
     media: dict[str, Media] = field(default_factory=dict)
     version: int = 1
+    export_dir: str = ""      # where Export writes; empty: the project's Exports folder
 
     # ---------- lookups ----------
     @property
@@ -180,4 +181,5 @@ class Project:
             lanes=[Lane.from_dict(lane) for lane in data.get("lanes", [])],
             media={k: Media.from_dict(m) for k, m in (data.get("media") or {}).items()},
             version=data.get("version", 1),
+            export_dir=data.get("export_dir", "") or "",
         )

@@ -194,3 +194,17 @@ def test_open_flag_is_parsed(monkeypatch):
     monkeypatch.setattr(window, "run_editor", lambda config, debug=False, open_folder=None: seen.update(f=open_folder) or 0)
     from open_recorder.__main__ import main
     assert main(["--open", "C:/x/y"]) == 0 and seen["f"] == "C:/x/y"
+
+
+def test_project_can_name_its_export_folder(server, tmp_path):
+    """A tool that builds a project (a video skill) can send its exports somewhere else."""
+    from open_recorder.core import Project
+    from open_recorder.project import store
+    folder, out = tmp_path / "proj", tmp_path / "finished"
+    folder.mkdir()
+    store.save(folder, Project(name="Lecture"))
+    s = Session(folder, server)
+    assert s.exports == folder / "Exports" and s.state()["exports"] == str(folder / "Exports")
+    store.save(folder, Project(name="Lecture", export_dir=str(out)))
+    s = Session(folder, server)
+    assert s.exports == out and s.project.export_dir == str(out)

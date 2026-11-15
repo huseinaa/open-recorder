@@ -251,7 +251,7 @@ class Controller:
         s = self.need()
         if self.export_job and self.export_job.proc and self.export_job.proc.poll() is None:
             raise ValueError("An export is already running")
-        exports = s.files.exports
+        exports = s.exports
         base = safe_name(name or s.project.name)
         out, n = exports / f"{base}.mp4", 2
         while out.exists():

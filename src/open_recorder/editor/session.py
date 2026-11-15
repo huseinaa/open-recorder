@@ -47,11 +47,17 @@ class Session:
         self.rescan()
 
     # ---------- files ----------
+    @property
+    def exports(self) -> Path:
+        """Where Export writes: the folder the project names (a tool that made the project can set
+        it), or the project's own Exports folder."""
+        return Path(self.project.export_dir) if self.project.export_dir else self.files.exports
+
     def allow(self) -> None:
         allowed = self.server.allowed
         allowed.reset()
         allowed.folder(self.files.cache)
-        allowed.folder(self.files.exports)
+        allowed.folder(self.exports)
         for m in self.project.media.values():
             allowed.file(m.path)
 
@@ -161,4 +167,4 @@ class Session:
             undo, redo = self.history.labels()
             return {"folder": str(self.folder), "name": self.project.name, "project": self.project.to_dict(),
                     "media": self.media_payload(), "undo": undo, "redo": redo,
-                    "exports": str(self.files.exports)}
+                    "exports": str(self.exports)}
