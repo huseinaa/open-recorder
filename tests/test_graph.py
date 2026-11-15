@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from open_recorder.core import apply
-from open_recorder.export.graph import GRAPH_TOKEN, blur_box, build, place
+from open_recorder.export.graph import GRAPH_TOKEN, blur_box, build, place, slices, sub_project
 
 
 def plan_for(p):
@@ -73,3 +73,23 @@ def test_blur_box_stays_inside():
     c = Clip(id="b", media="", start=0, src_in=0, src_out=1, transform=Transform(x=0.9, y=-0.2, w=0.3, h=0.5))
     x, y, w, h = blur_box(c, 1920, 1080)
     assert x >= 0 and y >= 0 and x + w <= 1920 and y + h <= 1080 and w % 2 == 0 and h % 2 == 0
+
+
+def test_slices_cut_at_every_clip_edge(with_recording):
+    """Face 0-20 s, screen 0.5-21 s: three slices, and inside each the same clips play throughout."""
+    parts = slices(with_recording)
+    assert parts == [(0, 15), (15, 600), (600, 630)]
+    sub = sub_project(with_recording, 15, 600)
+    clips = [c for _, c in sub.clips()]
+    assert len(clips) == 2 and all(abs(c.start) < 1e-9 and abs(c.duration - 19.5) < 1e-9 for c in clips)
+    face = next(c for lane, c in sub.clips() if lane.role == "face")
+    assert abs(face.src_in - 0.5) < 1e-9
+    assert len([c for _, c in sub_project(with_recording, 600, 630).clips()]) == 1
+
+
+def test_sound_only_and_picture_only_plans(with_recording):
+    sound = build(with_recording, Path("s.wav"), [], Path("masks"), video=False, audio_args=["-c:a", "pcm_s16le"])
+    assert "[vout]" not in sound.graph and "color=" not in sound.graph and "pcm_s16le" in sound.args
+    picture = build(with_recording, Path("p.mp4"), ["-c:v", "libx264"], Path("masks"), audio=False, frames=630)
+    assert "[aout]" not in picture.graph and "-an" in picture.args
+    assert picture.args[picture.args.index("-frames:v") + 1] == "630"
