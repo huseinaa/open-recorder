@@ -3,9 +3,12 @@ strength, links, and the canvas shape itself."""
 from __future__ import annotations
 
 from .. import layout
+from .. import layout as _layouts
+from ..layout import LAYOUTS
 from ..model import ASPECTS, FITS, MASKS, Project, Sequence, new_id
+from ..timeline import EPS
 from .registry import OpError, op
-from .util import get, ids
+from .util import get, ids, split_clip
 
 
 def _clamp(v, lo, hi):
@@ -55,17 +58,55 @@ def set_mask(p: Project, clips, mask: str, radius: float | None = None):
     return f"mask {mask} on {len(ids(clips))} clip(s)"
 
 
+def has_screen(p: Project) -> bool:
+    lane = p.lane_by_role("screen")
+    return bool(lane and lane.clips)
+
+
+@op("set_layout")
+def set_layout(p: Project, start: float, end: float, layout: str = "split"):
+    """One of the named layouts (face, split, screen_first, hard, default) for the face and screen clips
+    between start and end: they are split at both times (linked halves stay linked) and the pieces inside
+    get that layout's boxes."""
+    name = layout
+    if name not in LAYOUTS:
+        raise OpError(f"layout must be one of {', '.join(LAYOUTS)}")
+    start, end = float(start), float(end)
+    if end - start < 0.05:
+        raise OpError("set_layout needs end after start")
+    lanes = [ln for ln in (p.lane_by_role("face"), p.lane_by_role("screen")) if ln is not None]
+    if not lanes:
+        raise OpError("no face or screen lane to lay out")
+    for lane in lanes:
+        if lane.locked:
+            raise OpError(f"lane '{lane.name}' is locked")
+    for t in (start, end):
+        links: dict[str, str] = {}
+        for lane in lanes:
+            for clip in list(lane.clips):
+                split_clip(lane, clip, t, links)
+            lane.clips.sort(key=lambda c: c.start)
+    screens, n = has_screen(p), 0
+    for lane in lanes:
+        for clip in lane.clips:
+            if clip.start >= start - EPS and clip.end <= end + EPS:
+                clip.transform = _layouts.named(p.sequence, name, lane.role, p.media.get(clip.media), screens)
+                n += 1
+    return f"layout {name} on {n} clip(s) from {start:.2f}s to {end:.2f}s"
+
+
 @op("reset_layout")
 def reset_layout(p: Project, clips=None):
     """Put clips back in their default place for this canvas shape (all face and screen clips
     when none are named)."""
     targets = [get(p, cid) for cid in ids(clips)] if clips else \
         [(lane, c) for lane, c in p.clips() if lane.role in ("face", "screen")]
+    screens = has_screen(p)
     for lane, clip in targets:
         m = p.media.get(clip.media)
         if lane.kind == "blur" or m is None:
             continue
-        clip.transform = layout.for_media(p.sequence, m, lane.role)
+        clip.transform = layout.for_media(p.sequence, m, lane.role, screens)
     return f"reset the layout of {len(targets)} clip(s)"
 
 

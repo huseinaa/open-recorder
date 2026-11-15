@@ -177,8 +177,8 @@ def test_set_sequence_keeps_the_face_round(with_recording):
     w, h = p.sequence.size
     assert (w, h) == (1080, 1920) and t.w * w == pytest.approx(t.h * h)
     p, _ = apply(p, [{"op": "set_sequence", "relayout": True}])
-    t = lane(p, "face").clips[0].transform
-    assert t.w * w == pytest.approx(0.4 * 1080)
+    t = lane(p, "face").clips[0].transform   # relaid out: the 9:16 split, the face in a tall rectangle
+    assert t.mask == "square" and t.h * h > t.w * w
 
 
 # ---------- the batch ----------

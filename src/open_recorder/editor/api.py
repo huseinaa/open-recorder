@@ -9,6 +9,7 @@ import webbrowser
 
 import webview
 
+from ..ai.rules import load_rules, save_rules
 from ..core import OpError
 from ..logs import log
 
@@ -191,6 +192,14 @@ class Api:
     @safe
     def transcribe(self, keys=None):
         return self._ai.transcribe(keys)
+
+    @safe
+    def rules(self):
+        return {"rules": load_rules()}
+
+    @safe
+    def save_rules(self, text):
+        return {"rules": save_rules(text)}
 
     @safe
     def chat_history(self):

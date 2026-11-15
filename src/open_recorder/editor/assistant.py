@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .. import media, transcribe
 from ..ai import PROVIDERS, AIError, Router, ask
+from ..ai.rules import load_rules
 from ..core import OpError, apply
 from ..logs import log
 from ..project import load_chat, save_chat
@@ -156,8 +157,8 @@ class Assistant:
                    "codex": {"model": cfg.codex_model, "effort": cfg.codex_effort}}
         chat.append({"role": "user", "text": message, "at": time.time()})
         try:
-            answer = ask(self.router, project, message, options=options, playhead=playhead, selection=selection,
-                         transcripts=transcripts, silences=silences, history=chat[:-1])
+            answer = ask(self.router, project, message, options=options, rules=load_rules(), playhead=playhead,
+                         selection=selection, transcripts=transcripts, silences=silences, history=chat[:-1])
         except AIError as e:
             chat.append({"role": "assistant", "text": str(e), "error": True, "at": time.time()})
             save_chat(s.folder, chat)

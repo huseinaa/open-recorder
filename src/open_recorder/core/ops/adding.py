@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 
 from .. import layout
-from ..model import IMAGE_SECONDS, Clip, Project, new_id
+from ..model import FITS, IMAGE_SECONDS, Clip, Project, new_id
 from ..timeline import is_free, lane_end
 from .lanes import make_lane
 from .registry import OpError, op
@@ -29,9 +29,11 @@ def _free_lane(p: Project, kind: str, start: float, end: float):
 
 @op("add_clip")
 def add_clip(p: Project, media: str, lane: str | None = None, start: float | None = None,
-             src_in: float = 0.0, src_out: float | None = None):
+             src_in: float = 0.0, src_out: float | None = None, x: float | None = None, y: float | None = None,
+             w: float | None = None, h: float | None = None, fit: str | None = None):
     """Put a file on the timeline. Without a lane: a free lane of the right kind, or a new one.
-    Without a start: at the end of that lane."""
+    Without a start: at the end of that lane. x y w h (fractions of the canvas) place it as it lands,
+    for an image that floats over the face or covers the frame."""
     m = _media(p, media)
     src_in = max(0.0, float(src_in))
     if src_out is None:
@@ -60,6 +62,14 @@ def add_clip(p: Project, media: str, lane: str | None = None, start: float | Non
                 transform=layout.for_media(p.sequence, m, target.role))
     if target.locked:
         raise OpError(f"lane '{target.name}' is locked")
+    t = clip.transform
+    for key, value in (("x", x), ("y", y), ("w", w), ("h", h)):
+        if value is not None:
+            setattr(t, key, min(max(float(value), -1.0 if key in "xy" else 0.02), 2.0 if key in "xy" else 3.0))
+    if fit is not None:
+        if fit not in FITS:
+            raise OpError(f"fit must be one of {', '.join(FITS)}")
+        t.fit = fit
     insert(target, clip)
     return f"added {m.key} on {target.name} at {clip.start:.2f}s ({clip.id})"
 
@@ -93,7 +103,7 @@ def add_recording(p: Project, recording: str, start: float | None = None):
     if cam:
         made.append((face_lane, Clip(id=new_id("clip"), media=cam.key, start=r(t0), src_in=0.0,
                                      src_out=r(cam.duration), audio=cam.has_audio, link=link,
-                                     transform=layout.face(p.sequence))))
+                                     transform=layout.face(p.sequence, bool(scr), scr))))
     if scr:
         offset = scr.offset if cam else 0.0  # screen time = camera time + offset
         start_at, src_in = (t0, offset) if offset >= 0 else (t0 - offset, 0.0)

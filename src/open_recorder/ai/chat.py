@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from ..core import OpError, Project, apply
 from ..logs import log
 from .base import AIError
-from .context import SYSTEM, build_prompt
+from .context import build_prompt, system
 from .router import Router
 from .schema import ANSWER_SCHEMA
 
@@ -43,9 +43,11 @@ def order_cuts(ops: list[dict]) -> list[dict]:
     return out
 
 
-def ask(router: Router, project: Project, message: str, *, options: dict | None = None, **context) -> Answer:
+def ask(router: Router, project: Project, message: str, *, options: dict | None = None, rules: str = "",
+        **context) -> Answer:
     prompt = build_prompt(project, message, **context)
-    answer, provider, note = router.run(SYSTEM, prompt, ANSWER_SCHEMA, options)
+    sys_prompt = system(rules)
+    answer, provider, note = router.run(sys_prompt, prompt, ANSWER_SCHEMA, options)
     for attempt in range(2):
         ops = order_cuts([o for o in answer.get("ops") or [] if isinstance(o, dict)])
         reply = str(answer.get("reply") or "").strip()
@@ -60,7 +62,7 @@ def ask(router: Router, project: Project, message: str, *, options: dict | None 
                 raise AIError(f"The AI's edit could not be applied: {e}. Try asking another way.") from e
             retry = (f"{prompt}\n\nYOUR LAST ANSWER COULD NOT BE APPLIED: {e}\n"
                      "Fix it using only the ids listed above, and answer again.")
-            answer, provider, note = router.run(SYSTEM, retry, ANSWER_SCHEMA, options)
+            answer, provider, note = router.run(sys_prompt, retry, ANSWER_SCHEMA, options)
             continue
         return Answer(reply, edited, ops, notes, provider, note, project.duration, edited.duration)
     raise AIError("The AI could not make that edit.")

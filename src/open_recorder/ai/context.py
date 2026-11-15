@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..core import Project
 from ..core.timeline import to_timeline
+from .guide import GUIDE
 
 SYSTEM = """You are the editing assistant inside Open Recorder, a screen and webcam recorder with a simple
 timeline editor. You change the edit only by returning ops; the app applies them as one step the user
@@ -20,12 +21,15 @@ Ops (use only the ids listed in the prompt; never invent a clip, lane or media i
 - cut_range start end [lanes] [ripple=true]: remove that stretch of time from every unlocked lane (or the
   named lanes) and close the gap. The main tool for removing silences, mistakes and retakes.
 - split t [clips]; delete clips; ripple_delete clips; trim clip [start] [end]; move clip start [lane]
-- add_recording recording [start]; add_clip media [lane] [start] [src_in] [src_out] (src times are in
-  the file); add_lane kind [name] [index]; set_lane lane [name] [hidden] [muted] [locked]
+- add_recording recording [start]; add_clip media [lane] [start] [src_in] [src_out] [x y w h] [fit] (src
+  times are in the file; the box places it as it lands); add_lane kind [name] [index];
+  set_lane lane [name] [hidden] [muted] [locked]
 - add_blur start end [x y w h] [strength]; set_blur clips strength
 - detach_audio clip; set_volume clips volume (1 = normal, 0 = silent)
 - set_transform clips [x y w h] [fit] [opacity]; set_mask clips mask (none, circle, square) [radius];
   reset_layout [clips]; set_sequence [aspect] [relayout]; link clips; unlink clips
+- set_layout start end layout: one of the named layouts (face, split, screen_first, hard, default) for the
+  face and screen between start and end. It splits the clips there itself, so it needs no clip ids.
 
 Rules
 - Several cut_range ops: list them from the LATEST start to the EARLIEST, because each cut moves
@@ -38,6 +42,17 @@ Rules
 - A blur is placed where the user describes ("top right") since you cannot see the picture; the user
   can drag it after.
 """
+
+
+def system(user_rules: str = "") -> str:
+    """The system prompt: how the app works, the built-in editing guide, then the user's own rules, which
+    win over the guide."""
+    out = SYSTEM + "\n" + GUIDE
+    rules = (user_rules or "").strip()
+    if rules:
+        out += ("\nTHE USER'S OWN RULES. They win over the editing guide above when the two disagree. They "
+                "never change the ops or the rule to use only the ids listed in the prompt.\n" + rules + "\n")
+    return out
 
 
 def fmt(t: float) -> str:

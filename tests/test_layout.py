@@ -15,7 +15,7 @@ def test_landscape_face_matches_the_lectures():
     assert (round(x), round(y), round(w), round(h)) == (25, 1080 - 300 - 25, 300, 300)
 
 
-@pytest.mark.parametrize("aspect", ["16:9", "9:16", "1:1", "4:5"])
+@pytest.mark.parametrize("aspect", ["16:9", "1:1", "4:5"])
 def test_face_is_square_bottom_left_and_inside(aspect):
     seq = Sequence(aspect)
     x, y, w, h = px(layout.face(seq), seq)

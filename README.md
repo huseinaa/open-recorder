@@ -48,7 +48,8 @@ It's the tool I use every day. Here's how to use it too.
 - **Your face where you want it.** Drag it, resize it, make it a circle or a rounded square. It
   starts bottom-left, the way it was recorded.
 - **Any shape of video:** landscape 16:9, vertical 9:16 for Reels, Shorts and TikTok, square, or
-  4:5. The layout follows.
+  4:5. The layout follows: on 9:16 the screen sits across the top and your face in a tall rounded
+  rectangle under it.
 - **Blur** a part of the screen (a password, an email) for as long as you need.
 - **An AI that edits.** Ask "cut the silences" or "remove the repeated takes" and it changes the
   timeline. It runs on the Claude Code or Codex you already use, on your own subscription. Every AI
@@ -200,7 +201,18 @@ mistakes, not only silences:
 - Or skip it: the AI can still cut silences.
 
 Then just ask: *"cut the silences"*, *"remove the repeated takes"*, *"make it vertical"*, *"blur the
-top right corner for the first 5 seconds"*. The answer says what changed, with an **Undo** button.
+top right corner for the first 5 seconds"*, *"show just my face while I talk about why"*. The answer says
+what changed, with an **Undo** button.
+
+**It already knows how to edit.** Out of the box it follows a built-in editing guide: never cut inside a
+sentence, keep the last clean retake, drop leftover stumbles, keep the quiet moments where you're doing
+something on screen, and pick the layout from what's on screen (your face alone, the split, the screen
+first with you small in the corner, a hard half-and-half split, or a small image over your face).
+
+**Your own editing rules.** In **Settings > Your editing rules**, write how you like your videos cut, one
+rule per line ("cut every pause longer than 0.8 s", "I speak English and Spanish in one sentence"). The
+AI follows them on every edit, and they win over the built-in guide. They're saved on your computer
+(`rules.md` in the settings folder), never in a project or in this repo.
 
 **How it runs.** Open Recorder never signs you in to anything and never sees your password or
 tokens. It runs the `claude` or `codex` program you installed, on your computer, with any API key

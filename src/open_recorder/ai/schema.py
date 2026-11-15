@@ -2,11 +2,12 @@
 language the timeline uses (core/ops), so whatever the AI does, Ctrl+Z undoes."""
 from __future__ import annotations
 
+from ..core.layout import LAYOUTS
 from ..core.model import ASPECTS, FITS, LANE_KINDS, MASKS
 
 AI_OPS = ["cut_range", "split", "delete", "ripple_delete", "trim", "move", "add_clip", "add_recording",
           "add_lane", "set_lane", "add_blur", "set_blur", "detach_audio", "set_transform", "set_mask",
-          "reset_layout", "set_volume", "set_sequence", "link", "unlink"]
+          "reset_layout", "set_layout", "set_volume", "set_sequence", "link", "unlink"]
 
 _num = {"type": "number"}
 _str = {"type": "string"}
@@ -26,6 +27,7 @@ OP_SCHEMA = {
         "mask": {"type": "string", "enum": list(MASKS)},
         "fit": {"type": "string", "enum": list(FITS)},
         "aspect": {"type": "string", "enum": list(ASPECTS)},
+        "layout": {"type": "string", "enum": list(LAYOUTS)},
     },
     "required": ["op"],
 }
