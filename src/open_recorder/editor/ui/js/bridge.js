@@ -32,7 +32,8 @@ export async function quiet(name, ...args) {
 }
 
 // Apply ops to the open project and take the new state. Returns the notes, or null on error.
-export async function edit(ops, label = 'Edit') {
+export async function edit(ops, label = 'Edit', fromGesture = false) {
+  if (state.editing && !fromGesture) return null;
   if (!state.project) return null;
   try {
     const res = await call('apply', ops, label);

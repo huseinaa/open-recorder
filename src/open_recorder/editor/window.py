@@ -13,8 +13,8 @@ from ..win32 import release, single_instance
 from .api import Api
 from .assistant import Assistant
 from .controller import Controller
+from .placement import DEFAULT_SIZE, MIN_SIZE, restore_placement
 
-MIN_SIZE = (1100, 680)
 ICON = Path(__file__).resolve().parents[1] / "assets" / "open-recorder.ico"  # the window and taskbar icon
 
 
@@ -55,22 +55,14 @@ def run_editor(config_path=None, debug: bool = False, open_folder: str | None = 
         if open_folder:
             ctl.open_at_start(open_folder)
         api = Api(ctl, Assistant(ctl))
-        size = cfg.editor.get("window") or {}
         window = webview.create_window(
-            APP_NAME, ctl.server.url, js_api=api, width=int(size.get("w", 1440)), height=int(size.get("h", 900)),
+            APP_NAME, ctl.server.url, js_api=api, width=DEFAULT_SIZE[0], height=DEFAULT_SIZE[1],
             min_size=MIN_SIZE, background_color="#151618", text_select=False)
         ctl.window = window
         ctl.events.attach(window)
 
-        def remember_size():
-            try:
-                cfg.editor = {**cfg.editor, "window": {"w": window.width, "h": window.height}}
-                cfg.save()
-            except Exception:
-                pass
-
+        window.events.before_show += lambda: restore_placement(window, cfg)
         window.events.loaded += lambda: _wire_drops(window, ctl)
-        window.events.closing += remember_size
         log.info("EDITOR open")
         webview.start(gui="edgechromium", debug=debug, private_mode=False, icon=str(ICON))
         ctl.export_cancel()

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .. import __version__, media, transcribe
 from ..config import DATA_DIR, DEFAULT_OUTPUT, Settings
-from ..core import Project
+from ..core import Project, apply as apply_ops
 from ..export import ExportJob
 from ..logs import log
 from ..project import Library, safe_name
@@ -162,6 +162,13 @@ class Controller:
             self.auto_transcribe()
         return {"notes": notes, "state": s.state()}
 
+    def preview(self, ops: list[dict]) -> dict:
+        """Use the real edit engine for a drag preview, without saving or pushing undo."""
+        s = self.need()
+        with s.lock:
+            project, _ = apply_ops(s.project, ops)
+            return {"project": project.to_dict()}
+
     def undo(self) -> dict:
         s = self.need()
         return {"label": s.undo(), "state": s.state()}
@@ -236,7 +243,7 @@ class Controller:
             added = False
             if self.cfg.editor.get("auto_add", True) and any(s.project.media[k].recording == event.get("id") for k in new):
                 try:
-                    s.apply([{"op": "add_recording", "recording": event["id"]}], "Add take")
+                    s.apply([{"op": "add_recording", "recording": event["id"], "gap_only": True}], "Add take")
                     added = True
                 except ValueError as e:
                     log.warning(f"could not add the take: {e}")

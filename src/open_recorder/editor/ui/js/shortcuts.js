@@ -1,5 +1,6 @@
 // Keyboard shortcuts, the Premiere ones where they exist.
-import { deleteSelected, record, redo, seek, splitAtPlayhead, step, togglePlay, undo, pause, zoom } from './actions.js';
+import { copySelected, deleteSelected, pasteClips, record, redo, seek, splitAtPlayhead,
+  step, togglePlay, undo, pause, zoom } from './actions.js';
 import { openExport } from './nav.js';
 import { projectDuration, set, state } from './store.js';
 
@@ -12,12 +13,15 @@ function typing(e) {
 
 export function install() {
   document.addEventListener('keydown', e => {
-    if (state.screen !== 'editor' || typing(e) || document.querySelector('.modal-backdrop')) return;
+    if (state.screen !== 'editor' || state.editing || typing(e) || document.querySelector('.modal-backdrop')) return;
     const k = e.key.toLowerCase();
     const ctrl = e.ctrlKey || e.metaKey;
     let handled = true;
     if (ctrl && k === 'z' && !e.shiftKey) undo();
     else if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) redo();
+    else if (ctrl && k === 'c') copySelected();
+    else if (ctrl && k === 'x') copySelected(true);
+    else if (ctrl && k === 'v') pasteClips();
     else if (ctrl && k === 'e') openExport();
     else if (ctrl && k === 'a') set({ selection: state.project.lanes.flatMap(l => l.clips.map(c => c.id)) });
     else if (ctrl) handled = false;

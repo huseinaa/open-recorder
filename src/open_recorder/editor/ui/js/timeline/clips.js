@@ -3,7 +3,7 @@
 import { quiet } from '../bridge.js';
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
-import { clipKind, set, state } from '../store.js';
+import { activeLink, clipKind, set, state } from '../store.js';
 import { laneTops, xAt } from './geometry.js';
 
 const images = new Map();     // strip url -> Image
@@ -37,18 +37,18 @@ const KIND_ICON = { face: 'face', screen: 'screen', video: 'video', image: 'imag
 export function renderLanes(container, repaint) {
   container.replaceChildren();
   const sel = new Set(state.selection);
-  for (const { lane, h: height } of laneTops()) {
+  for (const { lane, h: height } of laneTops(state.timelinePreview || state.project)) {
     const row = h('div', { class: `lane ${lane.locked ? 'locked' : ''}`, dataset: { lane: lane.id }, style: { height: `${height}px` } });
     for (const clip of lane.clips) {
       const kind = clipKind(lane, clip);
       const m = state.media[clip.media];
-      const name = lane.kind === 'blur' ? `Blur ${Math.round(clip.strength)}` : (m?.name || clip.media);
+      const name = clip.effect === 'blur' ? `Blur ${Math.round(clip.strength)}` : (m?.name || clip.media);
       const w = (clip.src_out - clip.src_in) * state.pps;
       const el = h('div', {
-        class: `clip k-${kind} ${sel.has(clip.id) ? 'selected' : ''} ${!clip.audio && lane.kind === 'audio' ? 'muted-audio' : ''}`,
+        class: `clip k-${kind} ${sel.has(clip.id) ? 'selected' : ''} ${!clip.audio && !clip.video ? 'muted-audio' : ''}`,
         dataset: { clip: clip.id, lane: lane.id }, style: { left: `${xAt(clip.start)}px`, width: `${Math.max(3, w)}px` },
         title: name,
-      }, h('canvas'), h('div', { class: 'label', html: `${icon(KIND_ICON[kind])}${clip.link ? icon('link') : ''}<span>${escape(name)}</span>` }),
+      }, h('canvas'), h('div', { class: 'label', html: `${icon(KIND_ICON[kind])}${activeLink(clip) ? icon('link') : ''}<span>${escape(name)}</span>` }),
       h('div', { class: 'edge l', dataset: { edge: 'l' } }), h('div', { class: 'edge r', dataset: { edge: 'r' } }));
       row.append(el);
     }
@@ -78,7 +78,7 @@ export function paintVisible(container, repaint) {
 }
 
 function lookup(laneId, clipId) {
-  const lane = state.project.lanes.find(l => l.id === laneId);
+  const lane = (state.timelinePreview || state.project).lanes.find(l => l.id === laneId);
   return { lane, clip: lane && lane.clips.find(c => c.id === clipId) };
 }
 
@@ -91,9 +91,9 @@ function paintClip(canvas, lane, clip, offset, width, height, repaint) {
   const g = canvas.getContext('2d');
   g.scale(dpr, dpr);
   const m = state.media[clip.media];
-  if (!m || lane.kind === 'blur') return;
+  if (!m || clip.effect === 'blur') return;
   const pps = state.pps;
-  const showVideo = lane.kind === 'video' && clip.video && m.strip;
+  const showVideo = clip.video && m.strip;
   if (showVideo) {
     const img = stripImage(m.strip.url, repaint);
     if (img) {

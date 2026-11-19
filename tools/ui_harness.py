@@ -7,6 +7,7 @@ pywebview, and the events Python pushes are pumped into the page. Needs `pip ins
 and Microsoft Edge (the same engine as the editor's WebView2)."""
 from __future__ import annotations
 
+import copy
 import json
 import subprocess
 import sys
@@ -19,10 +20,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from open_recorder import ffmpeg  # noqa: E402
+from open_recorder.core import History, Project, apply  # noqa: E402
 from open_recorder.config import Settings  # noqa: E402
 from open_recorder.editor.api import Api  # noqa: E402
 from open_recorder.editor.assistant import Assistant  # noqa: E402
 from open_recorder.editor.controller import Controller  # noqa: E402
+from open_recorder.export import ExportJob  # noqa: E402
+from open_recorder.project import add_file  # noqa: E402
 
 SHIM = """
 window.pywebview = { api: new Proxy({}, { get: (_, name) => (...args) =>
@@ -70,6 +74,458 @@ def make_take(folder: Path, rid: str, seconds: int, offset: float, tone_gap: boo
         if kind == "screen":
             cmd += ["-metadata", f"screen_offset={offset}", "-movflags", "+use_metadata_tags"]
         subprocess.run(cmd + [str(folder / f"{kind}_{rid}.mp4")], check=True)
+
+
+
+def verify_timeline_gestures(page, ctl, pump, shot):
+    """Real pointer events through the page, preview API, edit engine and undo history."""
+    original = ctl.session.project.to_dict()
+    sources = len(original['media'])
+
+    def show(project):
+        ctl.session.project = project
+        ctl.session.history = History()
+        ctl.session.allow()
+        page.evaluate("""async payload => {
+            const { loadState, set } = await import('./js/store.js');
+            loadState(payload);
+            set({ tool: 'select', snap: false, link: true, pps: 45, playhead: 0, selection: [], focus: null, pasteLane: null });
+        }""", ctl.session.state())
+        pump(250)
+        page.locator('.tl-scroll').evaluate('(el) => { el.scrollLeft = 0; el.scrollTop = 0; }')
+
+    def snapshot():
+        return ctl.session.project.to_dict()
+
+    def drag_edge(cid, edge, seconds, cancel=None):
+        edge_el = page.locator(f'.clip[data-clip="{cid}"] .edge.{edge}')
+        edge_el.scroll_into_view_if_needed()
+        box = edge_el.bounding_box()
+        x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + seconds * 45, y, steps=8)
+        pump(300)
+        if cancel == 'escape':
+            page.keyboard.press('Escape')
+        elif cancel == 'pointer':
+            page.dispatch_event('.tl-lanes', 'pointercancel', {'pointerId': 1})
+        elif cancel == 'blur':
+            page.evaluate("window.dispatchEvent(new Event('blur'))")
+        preview = page.evaluate("async () => (await import('./js/store.js')).state.timelinePreview")
+        page.mouse.up()
+        pump(350)
+        return preview
+
+    base = Project.from_dict({**original, 'lanes': []})
+    base, _ = apply(base, [{'op': 'add_recording', 'recording': '20261112_101500'},
+                           {'op': 'split', 't': 4}, {'op': 'split', 't': 8}])
+    face = base.lane_by_role('face')
+    middle = next(c for c in face.clips if c.start == 4).id
+    later = next(c for c in face.clips if c.start == 8).id
+    show(base)
+    page.keyboard.press('b')
+    before = snapshot()
+    preview = drag_edge(middle, 'r', -1)
+    assert preview is not None
+    assert snapshot() == preview
+    assert ctl.session.project.find(middle)[1].src_out == 7
+    assert ctl.session.project.find(later)[1].start == 7
+    assert len(ctl.session.history._undo) == 1
+    page.keyboard.press('Control+z')
+    pump(300)
+    assert snapshot() == before
+    page.keyboard.press('Control+y')
+    pump(300)
+    assert ctl.session.project.find(later)[1].start == 7
+    assert not page.locator('.toast').count()
+    drag_edge(middle, 'r', 1)
+    assert ctl.session.project.find(middle)[1].src_out == 8
+    assert ctl.session.project.find(later)[1].start == 8
+    drag_edge(middle, 'l', 1)
+    assert ctl.session.project.find(middle)[1].src_in == 5
+    assert ctl.session.project.find(middle)[1].start == 4
+    drag_edge(middle, 'l', -1)
+    assert ctl.session.project.find(middle)[1].src_in == 4
+    assert ctl.session.project.find(later)[1].start == 8
+    assert page.locator('.bin-item').count() == sources
+
+    for cancel in ('escape', 'pointer', 'blur'):
+        before, history = snapshot(), len(ctl.session.history._undo)
+        drag_edge(middle, 'r', -1, cancel=cancel)
+        assert snapshot() == before and len(ctl.session.history._undo) == history
+        assert page.evaluate("async () => (await import('./js/store.js')).state.timelinePreview === null")
+
+    # A rejected commit restores the saved timeline and clears the preview.
+    page.evaluate("""() => {
+        window.savedApi = window.pywebview.api;
+        window.pywebview.api = new Proxy({}, { get: (_, name) => name === 'apply'
+            ? async () => ({ ok: false, error: 'Harness rejected edit' }) : window.savedApi[name] });
+    }""")
+    before, history = snapshot(), len(ctl.session.history._undo)
+    drag_edge(middle, 'r', -1)
+    assert snapshot() == before and len(ctl.session.history._undo) == history
+    assert page.evaluate("async () => !(await import('./js/store.js')).state.editing")
+    page.evaluate('() => { window.pywebview.api = window.savedApi; }')
+    page.locator('.toast').filter(has_text='Harness rejected edit').locator('button').click()
+
+    # A locked lane stays fixed while the other lane ripples.
+    locked = Project.from_dict(snapshot())
+    locked.lane_by_role('screen').locked = True
+    show(locked)
+    page.keyboard.press('b')
+    screen_snapshot = snapshot()['lanes'][1]
+    drag_edge(middle, 'r', -1)
+    assert snapshot()['lanes'][1] == screen_snapshot
+
+    # Project media can be dropped in a gap, and an occupied destination preserves the timeline.
+    show(base)
+    before = snapshot()
+    destination = page.locator(f'.lane[data-lane="{face.id}"]').bounding_box()
+    source = page.locator('.bin-item').filter(has_text='camera_20261112_102200.mp4').bounding_box()
+    page.mouse.move(source['x'] + 30, source['y'] + 30)
+    page.mouse.down()
+    page.mouse.move(destination['x'] + 12 + 6 * 45, destination['y'] + 25, steps=15)
+    pump(250)
+    assert page.locator('.tl-feedback:visible').count() == 1
+    page.mouse.up()
+    pump(350)
+    assert snapshot() == before and not ctl.session.history.can_undo
+    page.locator('.toast').filter(has_text="enough space").locator('button').click()
+    page.mouse.move(source['x'] + 30, source['y'] + 30)
+    page.mouse.down()
+    page.mouse.move(destination['x'] + 12 + 13 * 45, destination['y'] + 25, steps=15)
+    page.mouse.up()
+    pump(350)
+    clips = ctl.session.project.lane(face.id).clips
+    assert any(c.start == 13 and '102200' in c.media for c in clips)
+    assert ctl.session.project.find(later)[1].start == 8
+    assert page.locator('.bin-item').count() == sources
+    assert len(ctl.session.history._undo) == 1
+    shot('04b-gap-placement')
+
+    # A move into occupied space shows its blocked position and preserves the entire timeline.
+    show(base)
+    before = snapshot()
+    box = page.locator(f'.clip[data-clip="{middle}"]').bounding_box()
+    page.mouse.move(box['x'] + 30, box['y'] + 25)
+    page.mouse.down()
+    page.mouse.move(box['x'] + 30 + 2 * 45, box['y'] + 25, steps=10)
+    pump(300)
+    assert page.locator('.blocked-clip:visible').count() == 1
+    page.mouse.up()
+    pump(350)
+    assert snapshot() == before and not ctl.session.history.can_undo
+    page.locator('.toast').filter(has_text="enough space").locator('button').click()
+
+    verify_group_gestures(page, ctl, pump, show)
+    shot('04d-group-selection')
+
+    # Duplicate aliases of a source produce one original-file entry.
+    dedup = Project.from_dict(original)
+    first = next(iter(dedup.media.values()))
+    alias = copy.deepcopy(first)
+    alias.key = 'source-alias'
+    dedup.media[alias.key] = alias
+    show(dedup)
+    assert page.locator('.bin-item').count() == sources
+    page.reload()
+    pump(600)
+    assert page.locator('.bin-item').count() == sources
+
+    # All four clip types preview and export together on one legacy audio lane.
+    from PIL import Image
+
+    assets = Path(tempfile.mkdtemp(prefix='or-mixed-media-'))
+    Image.new('RGB', (320, 180), '#32a852').save(assets / 'slide.png')
+    subprocess.run([ffmpeg.FFMPEG, '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1',
+                    str(assets / 'sound.wav')], check=True)
+    mixed = Project.from_dict({**original, 'lanes': []})
+    image = add_file(ctl.session.folder, mixed, assets / 'slide.png')
+    sound = add_file(ctl.session.folder, mixed, assets / 'sound.wav')
+    verify_slide_clipboard(page, ctl, pump, show, base, mixed.media[image])
+    mixed, _ = apply(mixed, [{'op': 'add_lane', 'kind': 'audio'}])
+    target = mixed.lanes[0].id
+    mixed, _ = apply(mixed, [
+        {'op': 'add_clip', 'media': 'camera_20261112_101500.mp4', 'lane': target, 'start': 0, 'src_out': 1},
+        {'op': 'add_clip', 'media': image, 'lane': target, 'start': 1, 'src_out': 1},
+        {'op': 'add_clip', 'media': sound, 'lane': target, 'start': 2, 'src_out': 1},
+        {'op': 'add_blur', 'lane': target, 'start': 3, 'end': 4},
+    ])
+    show(mixed)
+    assert page.locator('.stage video').count() == 1
+    assert page.locator('.stage img').count() == 1
+    assert page.locator('.mon-body > .hidden audio').count() == 1
+    assert page.locator('.stage .blur').count() == 1
+    page.evaluate("async () => { (await import('./js/actions.js')).seek(1.2); }")
+    pump(200)
+    assert page.locator('.stage .layer:visible img').count() == 1
+    shot('04c-mixed-media-lane')
+    result = {}
+    job = ExportJob(mixed, assets / 'mixed.mp4', assets / 'cache', encoder='libx264',
+                    on_done=lambda ok, msg: result.update(ok=ok, msg=msg))
+    job._run()
+    assert result['ok'], result['msg']
+    show(Project.from_dict(original))
+    print('timeline pointer checks passed')
+
+
+
+def verify_slide_clipboard(page, ctl, pump, show, base, media):
+    project = Project.from_dict(base.to_dict())
+    project.media[media.key] = media
+    project, _ = apply(project, [{'op': 'add_lane', 'index': 1}])
+    lane = project.lanes[1]
+    project, _ = apply(project, [
+        {'op': 'add_clip', 'media': media.key, 'lane': lane.id, 'start': start, 'src_out': 2}
+        for start in (0, 3, 9)
+    ])
+    slide = project.lane(lane.id).clips[1].id
+    neighbors = [project.to_dict()['lanes'][i] for i in (0, 2)]
+    show(project)
+    row = page.locator(f'.lane[data-lane="{lane.id}"]')
+    clip = page.locator(f'.clip[data-clip="{slide}"]')
+
+    def drag(locator, distance):
+        box = locator.bounding_box()
+        x, y = box['x'] + box['width'] / 2, box['y'] + 25
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + distance, y, steps=8)
+        page.mouse.up()
+        pump(300)
+
+    def slides():
+        return ctl.session.project.lane(lane.id).clips
+
+    drag(clip, 135)
+    assert ctl.session.project.find(slide)[1].start == 6
+    drag(clip.locator('.edge.r'), -45)
+    assert ctl.session.project.find(slide)[1].duration == 1
+
+    bounds = row.bounding_box()
+    ruler = page.locator('.tl-ruler').bounding_box()
+    page.keyboard.press('Control+c')
+    page.mouse.click(bounds['x'] + 12 + 11 * 45, ruler['y'] + 22)
+    page.keyboard.press('Control+v')
+    pump(250)
+    pasted = next(c for c in slides() if c.start == 11)
+    assert pasted.id != slide and pasted.duration == 1
+    page.keyboard.press('Control+z')
+    pump(200)
+    assert not ctl.session.project.find(pasted.id)[1]
+    page.keyboard.press('Control+y')
+    pump(200)
+    assert ctl.session.project.find(pasted.id)[1]
+    assert not page.locator('.toast').count()
+
+    page.evaluate("""() => {
+        const input = document.createElement('input');
+        input.id = 'clipboard-test-input';
+        document.body.append(input);
+        input.focus();
+    }""")
+    page.keyboard.type('Text editing')
+    page.keyboard.press('Control+a')
+    page.keyboard.press('Control+x')
+    assert page.locator('#clipboard-test-input').input_value() == ''
+    page.keyboard.press('Control+v')
+    assert page.locator('#clipboard-test-input').input_value() == 'Text editing'
+    page.locator('#clipboard-test-input').evaluate('(el) => el.remove()')
+
+    clip.click(position={'x': 20, 'y': 25})
+    page.keyboard.press('Control+x')
+    pump(250)
+    assert not ctl.session.project.find(slide)[1]
+    page.mouse.click(bounds['x'] + 12 + 14 * 45, bounds['y'] + 25, button='right')
+    page.get_by_role('menuitem', name='Paste here').click()
+    pump(250)
+    restored = next(c for c in slides() if c.start == 14)
+    page.keyboard.press('c')
+    page.mouse.click(bounds['x'] + 12 + 14 * 45 + 20, bounds['y'] + 25)
+    pump(250)
+    assert len(slides()) == 5
+    page.keyboard.press('v')
+    page.locator(f'.clip[data-clip="{restored.id}"]').click(position={'x': 10, 'y': 25})
+    page.keyboard.press('Delete')
+    pump(250)
+    assert len(slides()) == 4
+    current = ctl.session.project.to_dict()
+    assert [current['lanes'][i] for i in (0, 2)] == neighbors
+
+
+def verify_group_gestures(page, ctl, pump, show):
+    """Use modifier clicks and selection boxes before dragging actual selected clips."""
+    p = Project.from_dict({**ctl.session.project.to_dict(), 'lanes': []})
+    p, _ = apply(p, [{'op': 'add_lane', 'index': i} for i in range(4)])
+    source = 'camera_20261112_101500.mp4'
+    p, _ = apply(p, [{'op': 'add_clip', 'media': source, 'lane': lane.id, 'start': t, 'src_out': 2}
+                     for lane, t in zip(p.lanes, (1, 12, 5, 16))])
+    a, c, b, d = [lane.clips[0].id for lane in p.lanes]
+
+    def selected():
+        return set(page.evaluate("async () => (await import('./js/store.js')).state.selection"))
+
+    def click(cid, modifiers=None):
+        page.locator(f'.clip[data-clip="{cid}"]').click(position={'x': 25, 'y': 25}, modifiers=modifiers or [])
+        pump(100)
+
+    def pick_pair():
+        click(a)
+        click(b, ['Control'])
+        assert selected() == {a, b}
+
+    def drag(cid, seconds=0, rows=0, cancel=False):
+        box = page.locator(f'.clip[data-clip="{cid}"]').bounding_box()
+        x, y = box['x'] + 25, box['y'] + 25
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + seconds * 45, y + rows * 58, steps=8)
+        pump(200)
+        if cancel:
+            page.keyboard.press('Escape')
+        page.mouse.up()
+        pump(250)
+
+    # Modifier selection and plain clicking an existing selection.
+    show(p)
+    pick_pair()
+    click(b, ['Control'])
+    assert selected() == {a}
+    click(b, ['Shift'])
+    assert selected() == {a, b}
+    before = ctl.session.project.to_dict()
+    drag(a, seconds=2)
+    assert selected() == {a, b}
+    assert ctl.session.project.find(a)[1].start == 3
+    assert ctl.session.project.find(b)[1].start == 7
+    assert ctl.session.project.find(c)[1].start == 12
+    assert len(ctl.session.history._undo) == 1
+    page.keyboard.press('Control+z')
+    pump(200)
+    assert ctl.session.project.to_dict() == before
+    page.keyboard.press('Control+y')
+    pump(200)
+    assert ctl.session.project.find(b)[1].start == 7
+    click(a)
+    assert selected() == {a}
+
+    # Select intersecting clips with a box drawn in each direction.
+    show(p)
+    bounds = page.locator('.tl-lanes').bounding_box()
+    left, right = bounds['x'] + 12 + 0.2 * 45, bounds['x'] + 12 + 7.2 * 45
+    top, bottom = bounds['y'] + 1, bounds['y'] + 3 * 58 - 1
+    for x0, y0, x1, y1 in [(left, top, right, bottom), (right, top, left, bottom),
+                           (left, bottom, right, top), (right, bottom, left, top)]:
+        page.mouse.move(x0, y0)
+        page.mouse.down()
+        page.mouse.move(x1, y1, steps=8)
+        pump(100)
+        assert page.locator('.selection-box:visible').count() == 1
+        page.mouse.up()
+        pump(100)
+        assert selected() == {a, b}
+    click(c)
+    page.keyboard.down('Shift')
+    page.mouse.move(left, top)
+    page.mouse.down()
+    page.mouse.move(right, bottom, steps=8)
+    page.mouse.up()
+    page.keyboard.up('Shift')
+    pump(100)
+    assert selected() == {a, b, c}
+    # Escape restores the previous selection, including an in-progress selection box.
+    page.mouse.move(left, top)
+    page.mouse.down()
+    page.mouse.move(left + 20, bottom, steps=4)
+    page.keyboard.press('Escape')
+    page.mouse.up()
+    pump(100)
+    assert selected() == {a, b, c}
+    assert page.locator('.selection-box').count() == 0
+
+    # Empty lane space accepts a vertical move with every timestamp unchanged.
+    show(p)
+    pick_pair()
+    drag(a, rows=1)
+    assert ctl.session.project.find(a)[0].id == p.lanes[1].id
+    assert ctl.session.project.find(b)[0].id == p.lanes[3].id
+    assert [ctl.session.project.find(cid)[1].start for cid in (a, b, c, d)] == [1, 5, 12, 16]
+
+    # Creating lanes beyond both edges keeps the selected group's lane spacing.
+    for anchor, rows in [(b, -2), (a, 2)]:
+        show(p)
+        pick_pair()
+        drag(anchor, rows=rows)
+        current = ctl.session.project
+        a_lane, ac = current.find(a)
+        b_lane, bc = current.find(b)
+        assert current.lanes.index(b_lane) - current.lanes.index(a_lane) == 2
+        assert ac.start == 1 and bc.start == 5 and len(current.lanes) > 4
+        page.keyboard.press('Control+z')
+        pump(200)
+        assert len(ctl.session.project.lanes) == 4
+
+    # One collision rejects the entire move.
+    occupied = Project.from_dict(p.to_dict())
+    occupied.lanes[0].clips.append(copy.deepcopy(occupied.find(a)[1]))
+    blocker = occupied.lanes[0].clips[-1]
+    blocker.id, blocker.start = 'blocker', 3
+    show(occupied)
+    pick_pair()
+    drag(a, seconds=2)
+    assert ctl.session.project.to_dict() == occupied.to_dict()
+    assert not ctl.session.history.can_undo
+    page.locator('.toast').filter(has_text="enough space").locator('button').click()
+
+    # A locked destination rejects the whole group and restores selection.
+    locked = Project.from_dict(p.to_dict())
+    locked.lanes[1].locked = True
+    show(locked)
+    pick_pair()
+    snapshot = ctl.session.project.to_dict()
+    box = page.locator(f'.clip[data-clip="{a}"]').bounding_box()
+    page.mouse.move(box['x'] + 25, box['y'] + 25)
+    page.mouse.down()
+    page.mouse.move(box['x'] + 25, box['y'] + 25 + 58, steps=6)
+    pump(200)
+    assert page.locator('.tl-feedback:visible').count() == 1
+    page.mouse.up()
+    pump(200)
+    assert ctl.session.project.to_dict() == snapshot and selected() == {a, b}
+    assert not ctl.session.history.can_undo
+    page.locator('.toast').filter(has_text='destination lane is locked').locator('button').click()
+
+    # Snapping and time-zero limits apply to the whole selection.
+    show(p)
+    pick_pair()
+    page.click("[title='Snap to edges and the playhead']")
+    drag(a, seconds=4.9)
+    assert ctl.session.project.find(a)[1].start == 6
+    assert ctl.session.project.find(b)[1].start == 10
+    show(p)
+    pick_pair()
+    drag(a, seconds=-2)
+    assert ctl.session.project.find(a)[1].start == 0 and ctl.session.project.find(b)[1].start == 4
+
+    # Auto-scroll continues while the pointer rests near a viewport edge; Escape cancels it.
+    show(p)
+    pick_pair()
+    box = page.locator(f'.clip[data-clip="{a}"]').bounding_box()
+    viewport = page.locator('.tl-scroll').bounding_box()
+    page.mouse.move(box['x'] + 25, box['y'] + 25)
+    page.mouse.down()
+    page.mouse.move(viewport['x'] + viewport['width'] - 4, box['y'] + 25, steps=8)
+    pump(400)
+    assert page.locator('.tl-scroll').evaluate('(el) => el.scrollLeft') > 0
+    page.keyboard.press('Escape')
+    page.mouse.up()
+    pump(150)
+    assert ctl.session.project.to_dict() == p.to_dict() and selected() == {a, b}
+    assert not ctl.session.history.can_undo
+    show(p)
+    pick_pair()
+    print('multiple selection and group drag checks passed')
 
 
 def main(out_dir: str, ai: bool = False) -> int:
@@ -128,11 +584,14 @@ def main(out_dir: str, ai: bool = False) -> int:
         page.click("[title='Look for new files in the folder']")
         pump(2500)
         shot("03-editor-bin")
-        page.dblclick(".bin-item >> nth=1")
-        pump(800)
-        page.dblclick(".bin-item >> nth=0")
+        assert page.locator('.bin-item').count() == 4
+        for rid in ('20261112_101500', '20261112_102200'):
+            page.locator('.bin-item').filter(has_text=f'camera_{rid}.mp4').click(button='right')
+            page.get_by_role('menuitem', name='Add face and screen').click()
+            pump(800)
         pump(2500)
         shot("04-editor-two-takes")
+        verify_timeline_gestures(page, ctl, pump, shot)
 
         # select the face clip, see Effect Controls and the handles
         page.click(".clip.k-face >> nth=0", position={"x": 30, "y": 30})
@@ -155,10 +614,8 @@ def main(out_dir: str, ai: bool = False) -> int:
         pump(800)
         shot("07-vertical")
 
-        # blur lane
-        page.click(".tl-toolbar button:has-text(\"Lane\")")
-        pump(200)
-        page.click(".menu >> text=Blur a box at the playhead")
+        # blur clip
+        page.click("[title='Add blur at the playhead (3 s)']")
         pump(800)
         shot("08-blur")
 
@@ -191,6 +648,7 @@ def main(out_dir: str, ai: bool = False) -> int:
             if page.locator(".modal >> text=Exported").count() or page.locator(".modal >> text=Export failed").count():
                 break
         shot("13-exported")
+        assert page.locator('.modal >> text=Exported').count(), 'UI export failed'
         page.keyboard.press("Escape")
         pump(300)
 
@@ -204,6 +662,7 @@ def main(out_dir: str, ai: bool = False) -> int:
         shot("15-start-with-project")
         (out / "console.txt").write_text("\n".join(logs), encoding="utf-8")
         print("\n".join(l for l in logs if "error" in l.lower()) or "no page errors")
+        assert not any('PAGE ERROR' in line for line in logs), '\n'.join(logs)
         browser.close()
     print("work folder:", work)
     return 0

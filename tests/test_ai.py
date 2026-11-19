@@ -75,7 +75,7 @@ def test_prompt_maps_transcript_and_silences_to_the_timeline(with_recording):
     assert quiet == [(pytest.approx(2.0), pytest.approx(4.0))]
     prompt = build_prompt(p, "cut the silences", playhead=1.0, transcripts=words,
                           silences={"camera_1.mp4": [(3.0, 5.0)]})
-    assert "world(1.50)" in prompt and "2.00-4.00" in prompt and "FACE + VOICE" in prompt
+    assert "world(1.50)" in prompt and "2.00-4.00" in prompt and "role=face" in prompt
     assert prompt.rstrip().endswith("cut the silences")
 
 

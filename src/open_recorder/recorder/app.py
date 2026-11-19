@@ -69,6 +69,7 @@ class App:
 
         self.root = tk.Tk()
         self.root.title(APP_NAME)
+        self.root.iconbitmap(default=str(Path(__file__).resolve().parents[1] / "assets" / "open-recorder.ico"))
         self.root.report_callback_exception = lambda *a: log.error(f"UI ERROR {a[1]!r}")
         if output:  # this run only: the editor's project folder, not saved as the default
             self.set_output_dir(output)

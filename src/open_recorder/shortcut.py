@@ -1,4 +1,4 @@
-"""`open-recorder --shortcut`: a Desktop shortcut that opens the recorder with no console window."""
+"""`open-recorder --shortcut`: a Desktop shortcut that opens the editor with no console window."""
 from __future__ import annotations
 
 import subprocess
@@ -26,7 +26,7 @@ def create_shortcut() -> Path | None:
         "$s.Arguments = '-m open_recorder'",
         "$s.WorkingDirectory = $env:USERPROFILE",
         f"$s.IconLocation = {_ps(str(icon) + ',0')}",
-        "$s.Description = 'Screen + webcam recorder'",
+        "$s.Description = 'Screen + webcam recorder and editor'",
         "$s.Save()",
         "$path",
     ])

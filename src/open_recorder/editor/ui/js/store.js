@@ -4,8 +4,10 @@ export const state = {
   screen: 'boot',          // boot, start, editor
   boot: null,              // what boot() returned: root, projects, version
   project: null, media: {}, folder: '', name: '', exports: '', undo: null, redo: null,
+  timelinePreview: null, timelineError: null, editing: false,
   selection: [],           // clip ids
   focus: null,             // the clip clicked last: Effect Controls and the canvas handles show it
+  clipboard: false, pasteLane: null,
   playhead: 0, playing: false,
   pps: 60, tool: 'select', snap: true, link: true,
   sideTab: 'inspector',
@@ -43,12 +45,17 @@ export function subscribe(fn) {
 
 export function loadState(s) {
   if (!s) return;
+  const sameProject = JSON.stringify(s.project) === JSON.stringify(state.project);
+  const project = sameProject ? state.project : s.project;
   const ids = new Set();
   for (const lane of s.project.lanes) for (const c of lane.clips) ids.add(c.id);
   const transcripts = { ...state.transcripts };
   for (const [k, m] of Object.entries(s.media)) if (m.transcript && !transcripts[k]) transcripts[k] = m.transcript;
-  set({ project: s.project, media: s.media, folder: s.folder, name: s.name, exports: s.exports, undo: s.undo,
-    redo: s.redo, selection: state.selection.filter(id => ids.has(id)), transcripts });
+  set({ timelinePreview: sameProject && state.editing ? state.timelinePreview : null,
+    project, media: s.media, folder: s.folder, name: s.name, exports: s.exports, undo: s.undo,
+    redo: s.redo, clipboard: Boolean(s.clipboard),
+    pasteLane: s.project.lanes.some(lane => lane.id === state.pasteLane) ? state.pasteLane : null,
+    selection: state.selection.filter(id => ids.has(id)), transcripts });
 }
 
 // ---------- lookups ----------
@@ -67,12 +74,17 @@ export function findClip(id, p = state.project) {
   return {};
 }
 
+export function activeLink(clip, project = state.project) {
+  return clip.explicit_link || project?.version < 2 ? clip.link : '';
+}
+
 export function linkedIds(id) {
   const { clip } = findClip(id);
   if (!clip) return [];
-  if (!clip.link || !state.link) return [id];
+  const link = activeLink(clip);
+  if (!link || !state.link) return [id];
   const out = [];
-  for (const lane of state.project.lanes) for (const c of lane.clips) if (c.link === clip.link) out.push(c.id);
+  for (const lane of state.project.lanes) for (const c of lane.clips) if (activeLink(c) === link) out.push(c.id);
   return out;
 }
 
@@ -83,7 +95,8 @@ export function focusClip() {
   const found = findClip(sel.includes(state.focus) ? state.focus : sel[0]);
   if (!found.clip) return {};
   const group = new Set([found.clip.id]);
-  if (found.clip.link) for (const lane of state.project.lanes) for (const c of lane.clips) if (c.link === found.clip.link) group.add(c.id);
+  const link = activeLink(found.clip);
+  if (link) for (const lane of state.project.lanes) for (const c of lane.clips) if (activeLink(c) === link) group.add(c.id);
   return sel.every(id => group.has(id)) ? found : {};
 }
 
@@ -92,10 +105,10 @@ export function canvasSize(p = state.project) {
 }
 
 export function clipKind(lane, clip) {
-  if (lane.kind === 'blur') return 'blur';
-  if (lane.kind === 'audio' || !clip.video) return 'audio';
+  if (clip.effect === 'blur') return 'blur';
+  if (!clip.video) return 'audio';
   const m = state.media[clip.media];
-  if (m?.role === 'camera' || lane.role === 'face') return 'face';
-  if (m?.role === 'screen' || lane.role === 'screen') return 'screen';
+  if (m?.role === 'camera' || clip.role === 'face') return 'face';
+  if (m?.role === 'screen' || clip.role === 'screen') return 'screen';
   return m?.kind === 'image' ? 'image' : 'video';
 }

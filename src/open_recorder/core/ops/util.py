@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 
 from ..model import Clip, Lane, Project, new_id
-from ..timeline import EPS, overlapping
+from ..timeline import EPS, is_free, overlapping
 from .registry import OpError
 
 MIN_CLIP = 0.05  # seconds; anything shorter is dropped rather than kept as a sliver
@@ -114,3 +114,38 @@ def insert(lane: Lane, clip: Clip, links: dict[str, str] | None = None) -> None:
     clear_range(lane, clip.start, clip.end, links if links is not None else {}, ignore={clip.id})
     lane.clips.append(clip)
     lane.clips.sort(key=lambda c: c.start)
+
+
+def place_in_gaps(placements: list[tuple[Lane, Clip]]) -> None:
+    """Place a batch in free space without trimming or shifting any other clips."""
+    for lane, clip in placements:
+        if lane.locked:
+            raise OpError("The destination lane is locked")
+        if not is_free(lane, clip.start, clip.end):
+            raise OpError("There isn't enough space on the destination lane")
+        lane.clips.append(clip)
+    for lane, _ in placements:
+        lane.clips.sort(key=lambda c: c.start)
+
+
+def splice_time(p: Project, start: float, end: float, duration: float = 0.0,
+                ignore: set[str] = frozenset(), boundaries: dict[str, tuple[float, float]] | None = None) -> None:
+    """Replace a time interval on unlocked lanes. Split crossing clips before inserting time.
+
+    Ignored clips are being trimmed and have their own edges updated by the caller. Linked
+    clips with recording offsets can supply their corresponding interval on each lane.
+    """
+    links: dict[str, str] = {}
+    delta = duration - (end - start)
+    for lane in unlocked(p):
+        a, b = (boundaries or {}).get(lane.id, (start, end))
+        if b > a + EPS:
+            clear_range(lane, a, b, links, ignore)
+        else:
+            for clip in list(lane.clips):
+                if clip.id not in ignore:
+                    split_clip(lane, clip, a, links)
+        for clip in lane.clips:
+            if clip.id not in ignore and clip.start >= b - EPS:
+                clip.start = r(clip.start + delta)
+        lane.clips.sort(key=lambda c: c.start)

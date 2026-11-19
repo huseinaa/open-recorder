@@ -59,6 +59,9 @@ class Clip:
     transform: Transform = field(default_factory=Transform)
     link: str = ""            # clips sharing a link id are cut, moved and deleted together
     strength: float = 20.0    # blur clips only
+    effect: str = ""          # blur, or empty for source media
+    role: str = ""            # face or screen; travels with the clip between lanes
+    explicit_link: bool = False
 
     @property
     def duration(self) -> float:
@@ -79,17 +82,28 @@ class Clip:
 class Lane:
     id: str
     name: str
-    kind: str = "video"       # video, audio or blur
+    kind: str = "video"       # legacy placement hint; every lane accepts every clip type
     clips: list[Clip] = field(default_factory=list)
     hidden: bool = False
     muted: bool = False
     locked: bool = False
-    role: str = ""            # face or screen for the two lanes a recording lands on
+    role: str = ""            # legacy hint for placing newly recorded pairs
 
     @classmethod
     def from_dict(cls, data: dict) -> "Lane":
         values = _pick(cls, data)
-        values["clips"] = [Clip.from_dict(c) for c in data.get("clips", [])]
+        clips = []
+        for raw in data.get("clips", []):
+            clip = Clip.from_dict(raw)
+            if "effect" not in raw:
+                if data.get("kind") == "blur":
+                    clip.effect = "blur"
+                if data.get("kind") == "audio":
+                    clip.video = False
+            if "role" not in raw:
+                clip.role = data.get("role", "")
+            clips.append(clip)
+        values["clips"] = clips
         return cls(**values)
 
 
@@ -107,6 +121,7 @@ class Media:
     recording: str = ""       # the recording id when this file is half of a screen + camera pair
     role: str = ""            # screen or camera for those halves
     offset: float = 0.0       # screen_offset of the pair (screen time = camera time + offset)
+    show_in_project: bool | None = None  # None: infer for older projects and prepared edit files
 
     @property
     def aspect(self) -> float:
@@ -165,9 +180,18 @@ class Project:
 
     def linked(self, clip: Clip) -> list[Clip]:
         """The clip plus every clip sharing its link id."""
-        if not clip.link:
+        if not self.active_link(clip):
             return [clip]
-        return [c for _, c in self.clips() if c.link == clip.link]
+        return [c for _, c in self.clips() if self.active_link(c) == clip.link]
+
+    def active_link(self, clip: Clip) -> str:
+        return clip.link if self.version < 2 or clip.explicit_link else ""
+
+    def clip_role(self, clip: Clip) -> str:
+        media = self.media.get(clip.media)
+        if media and media.role:
+            return "face" if media.role == "camera" else media.role
+        return clip.role
 
     # ---------- JSON ----------
     def to_dict(self) -> dict:

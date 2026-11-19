@@ -11,6 +11,7 @@ import re
 import threading
 import time
 import tkinter as tk
+from pathlib import Path
 
 import mss
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
@@ -36,6 +37,8 @@ class Bar:
         self.S0 = r.winfo_fpixels("1i") / 96.0           # the display's scale
         self.S = self.S0 * self.U
         self._fonts = {}
+        with Image.open(Path(__file__).resolve().parents[2] / "assets" / "icon.png") as logo:
+            self.logo = logo.convert("RGBA")
         self.compact = False
         self.hint = ""
         self.regions, self.dyn = [], {}
@@ -136,8 +139,9 @@ class Bar:
         else:
             rr(0, 0, W, H, 14, fill=t.window, outline=t.border, width=1)
             # title strip: the mark, the name, folder / minimize / close
-            rr(14, 9, 32, 27, 5, fill=t.accent)
-            circ(23, 18, 4, fill=t.text)
+            logo_size = max(1, round(18 * S))
+            big.alpha_composite(self.logo.resize((logo_size, logo_size), Image.LANCZOS),
+                                (round(14 * S), round(9 * S)))
             texts.append((40, 18, "Open Recorder", self.font(10, True), t.text, "lm"))
             icon(W - 82, 18, "folder", 9, t.muted)
             icon(W - 52, 18, "min", 9, t.muted)

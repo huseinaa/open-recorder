@@ -10,11 +10,13 @@ import pytest
 
 from open_recorder import ffmpeg
 from open_recorder.config import Settings
+from open_recorder.core import OpError
 from open_recorder.editor.api import safe
 from open_recorder.editor.controller import Controller
 from open_recorder.editor.recorder_link import RecorderLink
 from open_recorder.editor.server import Server
 from open_recorder.editor.session import Session, voice_keys
+from open_recorder.project import save
 
 from test_project import make_take
 
@@ -36,6 +38,78 @@ def get(url, headers=None):
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers), b""
+
+
+def test_clipboard_preserves_edits_links_and_track_spacing(server, tmp_path, project):
+    for key in ("broll.mp4", "logo.png"):
+        path = tmp_path / key
+        path.touch()
+        project.media[key].path = str(path)
+    save(tmp_path, project)
+    session = Session(tmp_path, server)
+    session.apply([{"op": "add_lane", "index": i} for i in range(3)], "Add lanes")
+    top, middle, lower = [lane.id for lane in session.project.lanes]
+    session.apply([
+        {"op": "add_clip", "media": "broll.mp4", "lane": top, "start": 1,
+         "src_in": 2, "src_out": 4, "x": 0.25, "w": 0.5},
+        {"op": "add_blur", "lane": lower, "start": 4, "end": 5, "strength": 37},
+        {"op": "add_clip", "media": "logo.png", "lane": lower, "start": 12, "src_out": 1},
+    ], "Add clips")
+    first = session.project.lane(top).clips[0]
+    second = session.project.lane(lower).clips[0]
+    clips = [first.id, second.id]
+    session.apply([{"op": "link", "clips": clips}, {"op": "set_volume", "clips": [first.id], "volume": 0.4}], "Edit clips")
+    session.copy_clips(clips)
+    before = session.project.to_dict()
+    history = session.history.labels()
+    for start, lane, message in [(8 + 1 / 30, None, "enough space"), (8, middle, "enough destination lanes")]:
+        with pytest.raises(OpError, match=message):
+            session.paste_clips(start, lane)
+        assert session.project.to_dict() == before and session.history.labels() == history
+    pasted = session.paste_clips(8, top)["clips"]
+    assert set(pasted).isdisjoint(clips)
+    a, b = [session.project.find(cid)[1] for cid in pasted]
+    assert (a.start, b.start, b.end) == (8, 11, 12)
+    assert a.link == b.link and a.explicit_link and b.explicit_link and a.link != session.project.find(first.id)[1].link
+    assert (a.src_in, a.src_out, a.transform.x, a.transform.w, a.volume, b.strength) == (2, 4, 0.25, 0.5, 0.4, 37)
+    assert session.project.lane(middle).clips == []
+    assert session.undo() == "Paste clips" and session.project.to_dict() == before
+    assert session.redo() == "Paste clips" and session.project.find(a.id)[1] == a
+    assert len(session.paste_clips(20, None)["clips"]) == 2
+    session.apply([{"op": "set_lane", "lane": lower, "locked": True}], "Lock lane")
+    before = session.project.to_dict()
+    with pytest.raises(OpError, match="locked"):
+        session.paste_clips(30, None)
+    with pytest.raises(OpError, match="locked"):
+        session.copy_clips([second.id], cut=True)
+    assert session.project.to_dict() == before
+    session.apply([{"op": "set_lane", "lane": lower, "locked": False}], "Unlock lane")
+    session.copy_clips(clips, cut=True)
+    assert all(session.project.find(cid) == (None, None) for cid in clips)
+    assert session.project.lane(lower).clips[0].start == 11
+    assert session.undo() == "Cut clips"
+    reopened = Session(tmp_path, server)
+    assert reopened.project.linked(reopened.project.find(a.id)[1]) == [a, b]
+    assert not reopened.state()["clipboard"]
+
+
+def test_existing_recording_links_require_explicit_restore(server, tmp_path, with_recording):
+    save(tmp_path, with_recording)
+    session = Session(tmp_path, server)
+    face, screen = [session.project.lane_by_role(role).clips[0] for role in ("face", "screen")]
+    assert face.start == 0 and screen.start == 0.5
+    assert face.link and face.link == screen.link and session.project.linked(face) == [face]
+    original_screen = session.project.lane_by_role("screen")
+    session.apply([{"op": "split", "clips": [face.id], "t": 3}], "Split")
+    assert session.project.lane_by_role("screen") == original_screen
+    session.apply([{"op": "restore_link", "clip": face.id}], "Restore link")
+    restored = Session(tmp_path, server)
+    linked = restored.project.linked(restored.project.find(face.id)[1])
+    assert {c.id for c in linked} == {face.id, screen.id}
+    restored.apply([{"op": "add_recording", "recording": "1", "gap_only": True}], "Add take")
+    new_face = restored.project.lane_by_role("face").clips[-1]
+    new_screen = restored.project.lane_by_role("screen").clips[-1]
+    assert not new_face.link and not new_screen.link and new_screen.start - new_face.start == 0.5
 
 
 def test_server_ranges_and_permissions(server, tmp_path):
@@ -78,6 +152,79 @@ def test_safe_wraps_errors():
     assert A().good() == {"ok": True, "x": 1}
     assert A().bad() == {"ok": False, "error": "nope"}
     assert A().boom()["ok"] is False
+
+
+def test_project_panel_hides_prepared_media_and_keeps_imports(server, tmp_path, monkeypatch):
+    import importlib
+
+    from open_recorder.core import Media, Project
+    from open_recorder.project import load, save
+
+    paths = [tmp_path / "camera_take.mp4", tmp_path / "screen_take.mp4",
+             tmp_path / "_edit" / "openrecorder" / "face_take.mp4",
+             tmp_path / "_edit" / "openrecorder" / "slides" / "slide_take.mp4",
+             tmp_path / ".openrecorder" / "cache" / "preview.mp4",
+             tmp_path / "slide_intro.mp4"]
+    # An old prepared project has no visibility flags. Its media must still play on the timeline.
+    project = Project.from_dict({
+        "media": {str(p): {"key": str(p), "path": str(p)} for p in paths},
+        "lanes": [{"id": "lane", "name": "Video", "clips": [
+            {"id": str(i), "media": str(p), "start": i, "src_in": 0, "src_out": 1}
+            for i, p in enumerate(paths)
+        ]}],
+    })
+    session = Session(tmp_path, server)
+    session.project = project
+    before = project.to_dict()
+    payload = session.media_payload()
+    assert {m["path"] for m in payload.values() if m["show_in_project"]} == {
+        str(paths[0]), str(paths[1]), str(paths[5])}
+    assert set(payload) == set(project.media)
+    assert project.to_dict() == before
+
+    # Explicit imports remain visible even if the selected file is in an edit workspace.
+    monkeypatch.setattr(importlib.import_module("open_recorder.project.scan"), "to_media",
+                        lambda folder, path: Media(key=str(path), path=str(path)))
+    session.add_paths([str(paths[2])])
+    session.project = load(tmp_path)
+    assert session.media_payload()[str(paths[2])]["show_in_project"] is True
+    session.project.media[str(paths[2])].show_in_project = False
+    save(tmp_path, session.project)
+    session.project = load(tmp_path)
+    assert session.media_payload()[str(paths[2])]["show_in_project"] is False
+    assert len(list(session.project.clips())) == len(paths)
+
+
+def test_drag_preview_is_read_only_and_commit_is_one_undo_step(tmp_path, with_recording):
+    from open_recorder.editor.api import Api
+
+    ctl = Controller(Settings.load(tmp_path / "config.json"))
+    try:
+        ctl.set_root(str(tmp_path / "root"))
+        ctl.create("Preview")
+        s = ctl.session
+        s.commit(with_recording, "Fixture")
+        before = s.project.to_dict()
+        saved = s.files.project.read_bytes()
+        history = len(s.history._undo)
+        clip = s.project.lane_by_role("face").clips[0]
+        ops = [{"op": "trim", "clip": clip.id, "end": 10, "ripple": True}]
+        api = Api(ctl, None)
+        preview = api.preview(ops)
+        assert preview["ok"] and preview["project"] != before
+        assert s.project.to_dict() == before and s.files.project.read_bytes() == saved
+        assert len(s.history._undo) == history
+        result = api.apply(ops, "Ripple trim")
+        assert result["ok"] and result["state"]["project"] == preview["project"]
+        assert len(s.history._undo) == history + 1
+        assert api.undo()["state"]["project"] == before
+        assert api.redo()["state"]["project"] == preview["project"]
+        # A drag clamped at the existing source end creates no extra undo step.
+        count = len(s.history._undo)
+        api.apply([{"op": "trim", "clip": clip.id, "end": 10, "ripple": True}], "No change")
+        assert len(s.history._undo) == count
+    finally:
+        ctl.server.stop()
 
 
 @needs_ffmpeg

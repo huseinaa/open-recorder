@@ -69,6 +69,7 @@ def add_file(folder: Path, project: Project, path: Path) -> str | None:
     m = to_media(Path(folder), Path(path))
     if m is None:
         return None
+    m.show_in_project = True
     project.media[m.key] = m
     return m.key
 

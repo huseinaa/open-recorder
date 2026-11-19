@@ -1,7 +1,7 @@
 // The Timeline panel: toolbar, track headers, ruler, lanes and playhead.
 import { deleteSelected, splitAtPlayhead, zoom } from '../actions.js';
 import { edit } from '../bridge.js';
-import { h, iconButton, menu, timecode } from '../dom.js';
+import { h, iconButton, timecode } from '../dom.js';
 import { icon } from '../icons.js';
 import { projectDuration, set, state, subscribe } from '../store.js';
 import { paintVisible, renderLanes } from '../timeline/clips.js';
@@ -11,7 +11,7 @@ import { drawRuler } from '../timeline/ruler.js';
 import { attach } from '../timeline/tools.js';
 
 const TOOLS = [['select', 'select', 'Selection (V): move and trim'], ['razor', 'razor', 'Razor (C): click a clip to split it'],
-  ['ripple', 'ripple', 'Ripple trim (B): shorten a clip and close the gap'], ['hand', 'hand', 'Hand (H): drag to pan']];
+  ['ripple', 'ripple', 'Ripple trim (B): restore or shorten footage and shift later clips'], ['hand', 'hand', 'Hand (H): drag to pan']];
 
 export function mount(el) {
   const toolBtns = TOOLS.map(([id, ic, title]) => {
@@ -20,20 +20,14 @@ export function mount(el) {
     return b;
   });
   const snapBtn = iconButton('magnet', 'Snap to edges and the playhead', () => set({ snap: !state.snap }));
-  const linkBtn = iconButton('link', 'Linked selection: face and screen move together', () => set({ link: !state.link }));
+  const linkBtn = iconButton('link', 'Select explicitly linked clips together', () => set({ link: !state.link }));
   const slider = h('input', { type: 'range', min: '0', max: '1000', title: 'Zoom' });
   slider.addEventListener('input', () => set({ pps: sliderToPps(+slider.value) }));
   const tc = h('span', { class: 'timecode tabular' });
-  const addLane = h('button', { class: 'btn ghost', html: `${icon('plus')}<span>Lane</span>`, onclick: e => {
-    const r = e.currentTarget.getBoundingClientRect();
-    menu(r.left, r.bottom + 4, [
-      { label: 'Video lane (B-roll, images)', icon: 'video', run: () => edit([{ op: 'add_lane', kind: 'video' }], 'Add lane') },
-      { label: 'Audio lane (music, sound)', icon: 'audio', run: () => edit([{ op: 'add_lane', kind: 'audio' }], 'Add lane') },
-      { label: 'Blur lane', icon: 'blur', run: () => edit([{ op: 'add_lane', kind: 'blur' }], 'Add lane') },
-      '-',
-      { label: 'Blur a box at the playhead (3 s)', icon: 'blur', run: () => edit([{ op: 'add_blur', start: state.playhead, end: state.playhead + 3 }], 'Add blur') },
-    ]);
-  } });
+  const addLane = h('button', { class: 'btn ghost', html: `${icon('plus')}<span>Add Lane</span>`,
+    onclick: () => edit([{ op: 'add_lane' }], 'Add lane') });
+  const addBlur = iconButton('blur', 'Add blur at the playhead (3 s)', () =>
+    edit([{ op: 'add_blur', start: state.playhead, end: state.playhead + 3 }], 'Add blur'));
 
   const heads = h('div', { class: 'tl-heads-inner' });
   const rulerCanvas = h('canvas');
@@ -41,23 +35,24 @@ export function mount(el) {
   const lanes = h('div', { class: 'tl-lanes' });
   const playheadHead = h('div', { class: 'head' });
   const playhead = h('div', { class: 'playhead' }, playheadHead);
-  const empty = h('div', { class: 'tl-empty' }, 'Drag a take from the Project panel here, or press Record.');
+  const empty = h('div', { class: 'tl-empty' }, 'Drag a file from the Project panel here, or press Record.');
   const content = h('div', { class: 'tl-content' }, ruler, lanes, playhead, empty);
-  const scroll = h('div', { class: 'tl-scroll' }, content);
+  const scroll = h('div', { class: 'tl-scroll', tabindex: '-1' }, content);
+  const feedback = h('div', { class: 'tl-feedback', role: 'status', hidden: true });
   const root = h('div', { class: 'tl' },
     h('div', { class: 'tl-toolbar' }, ...toolBtns, h('span', { class: 'sep' }), snapBtn, linkBtn, h('span', { class: 'sep' }),
       iconButton('split', 'Split at the playhead (S)', splitAtPlayhead),
       iconButton('trash', 'Delete the selected clips (Delete, Shift+Delete to close the gap)', () => deleteSelected(false)),
-      h('span', { class: 'sep' }), addLane, h('span', { class: 'spacer' }),
+      h('span', { class: 'sep' }), addLane, addBlur, h('span', { class: 'spacer' }),
       iconButton('zoomOut', 'Zoom out (-)', () => zoom(0.8)), slider, iconButton('zoomIn', 'Zoom in (+)', () => zoom(1.25)),
       h('button', { class: 'btn ghost', onclick: fitAll, title: 'Fit the whole timeline' }, 'Fit'),
       h('span', { class: 'sep' }), tc),
-    h('div', { class: 'tl-body' }, h('div', { class: 'tl-heads' }, heads), scroll));
+    h('div', { class: 'tl-body' }, h('div', { class: 'tl-heads' }, heads), scroll, feedback));
   el.replaceChildren(root);
 
   const repaint = () => requestAnimationFrame(() => paintVisible(lanes, repaint));
   const sizeContent = () => {
-    const width = Math.max(scroll.clientWidth, xAt(projectDuration() + Math.max(30, scroll.clientWidth / state.pps * 0.5)));
+    const width = Math.max(scroll.clientWidth, xAt(projectDuration(state.timelinePreview || state.project) + Math.max(30, scroll.clientWidth / state.pps * 0.5)));
     content.style.width = `${width}px`;
   };
   const drawRulerNow = () => drawRuler(rulerCanvas, scroll.scrollLeft, scroll.clientWidth);
@@ -115,13 +110,18 @@ export function mount(el) {
   syncTools();
   if (state.project && projectDuration() > 0) requestAnimationFrame(fitAll);
   const off = subscribe(keys => {
+    if (keys.has('timelineError')) {
+      feedback.textContent = state.timelineError || '';
+      feedback.hidden = !state.timelineError;
+      scroll.classList.toggle('drop-bad', Boolean(state.timelineError));
+    }
     if (keys.has('pps')) {
       const anchor = state.zoomAnchor && typeof state.zoomAnchor === 'object' ? state.zoomAnchor
         : { t: state.playhead, offset: xAt(state.playhead) - scroll.scrollLeft };
       renderAll();
       scroll.scrollLeft = Math.max(0, xAt(anchor.t) - anchor.offset);
       state.zoomAnchor = null;
-    } else if (keys.has('project') || keys.has('media') || keys.has('selection') || keys.has('waves')) {
+    } else if (keys.has('timelinePreview') || keys.has('project') || keys.has('media') || keys.has('selection') || keys.has('waves')) {
       renderAll();
     } else if (keys.has('playhead')) {
       placePlayhead();

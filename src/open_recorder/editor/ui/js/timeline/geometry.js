@@ -3,12 +3,12 @@ import { clipEnd, state } from '../store.js';
 
 export const RULER_H = 28;
 export const PAD = 12;                      // px before time zero
-export const LANE_H = { video: 58, audio: 46, blur: 34 };
+export const LANE_H = 58;
 export const SNAP_PX = 8;
 
 export const xAt = t => PAD + t * state.pps;
 export const tAt = x => Math.max(0, (x - PAD) / state.pps);
-export const laneHeight = lane => LANE_H[lane.kind] || 50;
+export const laneHeight = () => LANE_H;
 
 export function laneTops(project = state.project) {
   const out = [];

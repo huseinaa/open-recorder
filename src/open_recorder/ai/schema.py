@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..core.layout import LAYOUTS
 from ..core.model import ASPECTS, FITS, LANE_KINDS, MASKS
 
-AI_OPS = ["cut_range", "split", "delete", "ripple_delete", "trim", "move", "add_clip", "add_recording",
+AI_OPS = ["cut_range", "split", "delete", "ripple_delete", "trim", "move", "move_clips", "add_clip", "add_recording",
           "add_lane", "set_lane", "add_blur", "set_blur", "detach_audio", "set_transform", "set_mask",
           "reset_layout", "set_layout", "set_volume", "set_sequence", "link", "unlink"]
 
@@ -19,8 +19,9 @@ OP_SCHEMA = {
     "properties": {
         "op": {"type": "string", "enum": AI_OPS},
         "t": _num, "start": _num, "end": _num, "src_in": _num, "src_out": _num,
+        "delta": _num, "lane_offset": {"type": "integer"},
         "clip": _str, "clips": _ids, "lane": _str, "lanes": _ids, "media": _str, "recording": _str,
-        "ripple": _bool, "link": _bool, "relayout": _bool, "hidden": _bool, "muted": _bool, "locked": _bool,
+        "ripple": _bool, "insert": _bool, "link": _bool, "relayout": _bool, "hidden": _bool, "muted": _bool, "locked": _bool,
         "x": _num, "y": _num, "w": _num, "h": _num, "opacity": _num, "radius": _num,
         "strength": _num, "volume": _num, "index": {"type": "integer"}, "name": _str,
         "kind": {"type": "string", "enum": list(LANE_KINDS)},

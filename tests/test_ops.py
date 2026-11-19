@@ -40,19 +40,18 @@ def test_add_clip_defaults(project):
     p, _ = apply(project, [{"op": "add_clip", "media": "broll.mp4"},
                            {"op": "add_clip", "media": "logo.png", "start": 2},
                            {"op": "add_clip", "media": "music.mp3"}])
-    kinds = [ln.kind for ln in p.lanes]
-    assert kinds.count("audio") == 1 and kinds.index("audio") == len(kinds) - 1
+    assert len(p.lanes) == 2
     image = next(c for _, c in p.clips() if c.media == "logo.png")
     assert image.duration == 5.0
     music = next(c for _, c in p.clips() if c.media == "music.mp3")
     assert not music.video and music.audio
 
 
-def test_add_clip_rejects_wrong_lane(project):
+def test_add_clip_accepts_images_on_legacy_audio_lane(project):
     p, _ = apply(project, [{"op": "add_lane", "kind": "audio"}])
     audio = lane(p, kind="audio")
-    with pytest.raises(OpError):
-        apply(p, [{"op": "add_clip", "media": "logo.png", "lane": audio.id}])
+    p, _ = apply(p, [{"op": "add_clip", "media": "logo.png", "lane": audio.id}])
+    assert p.lane(audio.id).clips[0].video
 
 
 def test_add_clip_overwrites_what_is_under_it(project):
@@ -140,11 +139,13 @@ def test_move_carries_linked_clips(with_recording):
     assert spans(lane(p, "face")) == [(0, 20)]  # nothing goes before zero
 
 
-def test_move_to_other_lane_kind_is_refused(with_recording):
+def test_move_to_other_lane_kind_preserves_picture_and_role(with_recording):
     p, _ = apply(with_recording, [{"op": "add_lane", "kind": "audio"}])
     face = lane(p, "face").clips[0]
-    with pytest.raises(OpError):
-        apply(p, [{"op": "move", "clip": face.id, "start": 0, "lane": lane(p, kind="audio").id}])
+    destination = lane(p, kind="audio").id
+    p, _ = apply(p, [{"op": "move", "clip": face.id, "start": 0, "lane": destination}])
+    moved = p.lane(destination).clips[0]
+    assert moved.video and moved.audio and p.clip_role(moved) == "face"
 
 
 def test_detach_audio(with_recording):

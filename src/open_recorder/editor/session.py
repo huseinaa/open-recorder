@@ -2,12 +2,17 @@
 Every change goes through apply(), which saves at once."""
 from __future__ import annotations
 
+import copy
+import math
 import threading
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 
 from .. import project as files
 from ..core import History, Project, apply
+from ..core.model import Clip, new_id
+from ..core.ops.util import OpError, get_lane, group, place_in_gaps, r
 from ..logs import log
 from ..project import ProjectFiles
 from .server import Server
@@ -41,9 +46,11 @@ class Session:
         self.server = server
         self.lock = threading.RLock()
         self.history = History()
+        self.clipboard: list[tuple[str, int, Clip]] = []
         self.extra: dict[str, dict] = {}       # media key -> strip / poster, filled in by the jobs
         self.transcript_status = None           # set by the editor: key -> {"state", "progress"}
         self.project = files.load(self.folder)
+        self.project.version = max(self.project.version, 2)
         self.rescan()
 
     # ---------- files ----------
@@ -114,14 +121,66 @@ class Session:
     def apply(self, ops: list[dict], label: str) -> list[str]:
         with self.lock:
             edited, notes = apply(self.project, ops)
-            self.commit(edited, label)
+            if edited.to_dict() != self.project.to_dict():
+                self.commit(edited, label)
             return notes
 
     def commit(self, edited: Project, label: str) -> None:
         with self.lock:
+            files.save(self.folder, edited)
             self.history.push(self.project.to_dict(), label)
             self.project = edited
-            files.save(self.folder, self.project)
+
+    def copy_clips(self, clips: list[str], cut: bool = False) -> dict:
+        with self.lock:
+            targets = group(self.project, clips, link=False)
+            if not targets:
+                return {"clipboard": bool(self.clipboard)}
+            indices = {lane.id: i for i, lane in enumerate(self.project.lanes)}
+            first = min(indices[lane.id] for lane, _ in targets)
+            snapshot = []
+            for lane, clip in targets:
+                saved = copy.deepcopy(clip)
+                saved.link = self.project.active_link(clip)
+                snapshot.append((lane.id, indices[lane.id] - first, saved))
+            if cut:
+                self.apply([{"op": "delete", "clips": clips, "link": False}], "Cut clips")
+            self.clipboard = snapshot
+            return {"state": self.state()} if cut else {"clipboard": True}
+
+    def paste_clips(self, start: float, lane: str | None) -> dict:
+        with self.lock:
+            if not self.clipboard:
+                return {"state": self.state(), "clips": []}
+            start = float(start)
+            if not math.isfinite(start) or start < 0:
+                raise OpError("Choose a valid time to paste")
+            edited = copy.deepcopy(self.project)
+            anchor = edited.lanes.index(get_lane(edited, lane)) if lane else None
+            first = min(c.start for _, _, c in self.clipboard)
+            counts = Counter(c.link for _, _, c in self.clipboard if c.link)
+            links = {key: new_id("link") for key, count in counts.items() if count > 1}
+            placements = []
+            for lane_id, offset, saved in self.clipboard:
+                if anchor is None:
+                    if edited.lane(lane_id) is None:
+                        raise OpError("Choose a destination lane for these clips")
+                    target = get_lane(edited, lane_id)
+                elif anchor + offset < len(edited.lanes):
+                    target = edited.lanes[anchor + offset]
+                else:
+                    raise OpError("There aren't enough destination lanes for these clips")
+                if saved.media and saved.media not in edited.media:
+                    raise OpError("A copied clip's source is no longer in this project")
+                clip = copy.deepcopy(saved)
+                clip.id = new_id("clip")
+                clip.start = r(start + (clip.start - first))
+                clip.link = links.get(clip.link, "")
+                clip.explicit_link = bool(clip.link)
+                placements.append((target, clip))
+            place_in_gaps(placements)
+            self.commit(edited, "Paste clips")
+            return {"state": self.state(), "clips": [clip.id for _, clip in placements]}
 
     def undo(self) -> str | None:
         return self._step(self.history.undo)
@@ -150,6 +209,13 @@ class Session:
             item = asdict(m)
             item["url"] = self.server.media_url(m.path)
             item["name"] = Path(m.path).name
+            item["source_path"] = str(Path(m.path).resolve()).casefold()
+            item["show_in_project"] = m.show_in_project
+            if m.show_in_project is None:
+                path = Path(m.path).resolve()
+                item["show_in_project"] = not any(
+                    path.is_relative_to(self.folder / internal) for internal in ("_edit", ".openrecorder")
+                )
             item["voice"] = key in voices
             item["transcript"] = status(key)
             extra = self.extra.get(key) or {}
@@ -167,4 +233,4 @@ class Session:
             undo, redo = self.history.labels()
             return {"folder": str(self.folder), "name": self.project.name, "project": self.project.to_dict(),
                     "media": self.media_payload(), "undo": undo, "redo": redo,
-                    "exports": str(self.exports)}
+                    "exports": str(self.exports), "clipboard": bool(self.clipboard)}

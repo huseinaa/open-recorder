@@ -5,12 +5,9 @@ from ..model import LANE_KINDS, Lane, Project, new_id
 from .registry import OpError, op
 from .util import get_lane
 
-DEFAULT_NAMES = {"video": "VIDEO", "audio": "AUDIO", "blur": "BLUR"}
-ROLE_NAMES = {"face": "FACE + VOICE", "screen": "SCREEN"}
-
 
 def default_index(p: Project, kind: str) -> int:
-    """Blur on top, audio at the bottom, a new video lane above the other video lanes."""
+    """Keep legacy placement hints for callers; every lane accepts every clip type."""
     if kind == "blur":
         return 0
     if kind == "audio":
@@ -21,31 +18,30 @@ def default_index(p: Project, kind: str) -> int:
 def make_lane(p: Project, kind: str, name: str | None = None, index: int | None = None, role: str = "") -> Lane:
     if kind not in LANE_KINDS:
         raise OpError(f"lane kind must be one of {', '.join(LANE_KINDS)}")
-    if not name:
-        if role:
-            name = ROLE_NAMES.get(role, role.upper())
-        else:
-            count = sum(1 for lane in p.lanes if lane.kind == kind and not lane.role) + 1
-            name = f"{DEFAULT_NAMES[kind]} {count}"
-    lane = Lane(id=new_id("lane"), name=name, kind=kind, role=role)
+    lane = Lane(id=new_id("lane"), name=name or "", kind=kind, role=role)
     at = default_index(p, kind) if index is None else max(0, min(int(index), len(p.lanes)))
     p.lanes.insert(at, lane)
     return lane
 
 
 @op("add_lane")
-def add_lane(p: Project, kind: str = "video", name: str | None = None, index: int | None = None):
+def add_lane(p: Project, kind: str = "video", name: str | None = None, index: int | None = None,
+             lane_id: str | None = None):
+    if lane_id and p.lane(lane_id):
+        raise OpError("That lane already exists")
     lane = make_lane(p, kind, name, index)
-    return f"added lane {lane.name} ({lane.id})"
+    if lane_id:
+        lane.id = lane_id
+    return f"added lane {lane.id}"
 
 
 @op("remove_lane")
 def remove_lane(p: Project, lane: str):
     target = get_lane(p, lane)
     if target.locked:
-        raise OpError(f"lane '{target.name}' is locked")
+        raise OpError("This lane is locked")
     p.lanes.remove(target)
-    return f"removed lane {target.name}"
+    return f"removed lane {target.id}"
 
 
 @op("reorder_lane")

@@ -4,7 +4,7 @@ import { deleteSelected, selectedClip, splitAtPlayhead } from '../actions.js';
 import { edit } from '../bridge.js';
 import { duration, h, iconButton } from '../dom.js';
 import { icon } from '../icons.js';
-import { canvasSize, clipEnd, state, subscribe } from '../store.js';
+import { activeLink, canvasSize, clipEnd, state, subscribe } from '../store.js';
 
 export function mount(el) {
   const render = () => el.replaceChildren(build());
@@ -19,33 +19,33 @@ export function mount(el) {
 
 function build() {
   if (!state.project) return h('div');
-  const { lane, clip } = selectedClip();
+  const { clip } = selectedClip();
   if (state.selection.length > 1 && !clip) return multi();
   if (!clip) return canvasSettings();
   const m = state.media[clip.media];
   const wrap = h('div', { class: 'fx' });
-  const name = lane.kind === 'blur' ? 'Blur' : (m?.name || clip.media);
+  const name = clip.effect === 'blur' ? 'Blur' : (m?.name || clip.media);
   wrap.append(h('div', { class: 'fx-title' }, h('b', {}, name),
-    h('span', { class: 'tabular' }, `${lane.name}, ${duration(clip.start)} to ${duration(clipEnd(clip))} (${(clip.src_out - clip.src_in).toFixed(2)} s)`)));
+    h('span', { class: 'tabular' }, `${duration(clip.start)} to ${duration(clipEnd(clip))} (${(clip.src_out - clip.src_in).toFixed(2)} s)`)));
   const id = clip.id;
   const t = clip.transform;
   const [W, H] = canvasSize();
   const set = (props, label) => edit([{ op: 'set_transform', clips: [id], ...props }], label);
 
-  if (lane.kind !== 'audio' && (clip.video || lane.kind === 'blur')) {
-    wrap.append(section(lane.kind === 'blur' ? 'Box' : 'Motion',
+  if (clip.video || clip.effect === 'blur') {
+    wrap.append(section(clip.effect === 'blur' ? 'Box' : 'Motion',
       row('Position', pair(
         scrub(Math.round(t.x * W), v => set({ x: v / W }, 'Move layer'), { step: 1, suffix: '' }),
         scrub(Math.round(t.y * H), v => set({ y: v / H }, 'Move layer'), { step: 1 }))),
       row('Size', pair(
-        scrub(Math.round(t.w * W), v => set(lane.kind === 'blur' ? { w: v / W } : { w: v / W, h: (v / W) * (t.h / t.w) }, 'Resize layer'), { step: 2, min: 8 }),
-        scrub(Math.round(t.h * H), v => set(lane.kind === 'blur' ? { h: v / H } : { h: v / H, w: (v / H) * (t.w / t.h) }, 'Resize layer'), { step: 2, min: 8 }))),
-      lane.kind !== 'blur' && row('Fit', seg([['contain', 'Fit'], ['cover', 'Fill']], t.fit, v => set({ fit: v }, v === 'cover' ? 'Fill' : 'Fit')), null),
-      lane.kind !== 'blur' && row('Opacity', scrub(Math.round((t.opacity ?? 1) * 100), v => set({ opacity: v / 100 }, 'Opacity'),
+        scrub(Math.round(t.w * W), v => set(clip.effect === 'blur' ? { w: v / W } : { w: v / W, h: (v / W) * (t.h / t.w) }, 'Resize layer'), { step: 2, min: 8 }),
+        scrub(Math.round(t.h * H), v => set(clip.effect === 'blur' ? { h: v / H } : { h: v / H, w: (v / H) * (t.w / t.h) }, 'Resize layer'), { step: 2, min: 8 }))),
+      clip.effect !== 'blur' && row('Fit', seg([['contain', 'Fit'], ['cover', 'Fill']], t.fit, v => set({ fit: v }, v === 'cover' ? 'Fill' : 'Fit')), null),
+      clip.effect !== 'blur' && row('Opacity', scrub(Math.round((t.opacity ?? 1) * 100), v => set({ opacity: v / 100 }, 'Opacity'),
         { min: 0, max: 100, suffix: '%' }), () => set({ opacity: 1 }, 'Opacity')),
     ));
   }
-  if (lane.kind === 'video' && clip.video) {
+  if (clip.video && clip.effect !== 'blur') {
     wrap.append(section('Shape',
       row('Mask', seg([['none', 'None'], ['circle', 'Circle'], ['square', 'Square']], t.mask,
         v => edit([{ op: 'set_mask', clips: [id], mask: v }], 'Mask')), null),
@@ -55,21 +55,21 @@ function build() {
         h('button', { class: 'btn', onclick: () => edit([{ op: 'reset_layout', clips: [id] }], 'Reset layout'),
           html: `${icon('reset')}<span>Default place</span>` }))));
   }
-  if (lane.kind === 'blur') {
+  if (clip.effect === 'blur') {
     wrap.append(section('Blur', row('Strength', scrub(Math.round(clip.strength), v =>
       edit([{ op: 'set_blur', clips: [id], strength: v }], 'Blur strength'), { min: 1, max: 100 }))));
   }
-  if (clip.audio || (m && m.has_audio && lane.kind !== 'blur')) {
+  if (clip.audio || (m && m.has_audio && clip.effect !== 'blur')) {
     wrap.append(section('Audio',
       row('Volume', scrub(Math.round((clip.volume ?? 1) * 100), v => edit([{ op: 'set_volume', clips: [id], volume: v / 100 }], 'Volume'),
         { min: 0, max: 200, suffix: '%' }), () => edit([{ op: 'set_volume', clips: [id], volume: 1 }], 'Volume')),
-      lane.kind === 'video' && clip.audio && h('div', { class: 'fx-actions' },
+      clip.video && clip.audio && h('div', { class: 'fx-actions' },
         h('button', { class: 'btn', onclick: () => edit([{ op: 'detach_audio', clip: id }], 'Detach audio'),
           html: `${icon('detach')}<span>Put the sound on its own lane</span>` }))));
   }
   wrap.append(h('div', { class: 'fx-actions' },
     h('button', { class: 'btn', onclick: splitAtPlayhead, html: `${icon('split')}<span>Split</span>` }),
-    clip.link ? h('button', { class: 'btn', onclick: () => edit([{ op: 'unlink', clips: [id] }], 'Unlink'), html: `${icon('unlink')}<span>Unlink</span>` }) : null,
+    activeLink(clip) ? h('button', { class: 'btn', onclick: () => edit([{ op: 'unlink', clips: [id] }], 'Unlink'), html: `${icon('unlink')}<span>Unlink</span>` }) : null,
     h('button', { class: 'btn danger', onclick: () => deleteSelected(false), html: `${icon('trash')}<span>Delete</span>` })));
   return wrap;
 }

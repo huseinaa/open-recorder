@@ -59,8 +59,7 @@ def set_mask(p: Project, clips, mask: str, radius: float | None = None):
 
 
 def has_screen(p: Project) -> bool:
-    lane = p.lane_by_role("screen")
-    return bool(lane and lane.clips)
+    return any(p.clip_role(c) == "screen" and c.video for _, c in p.clips())
 
 
 @op("set_layout")
@@ -74,23 +73,25 @@ def set_layout(p: Project, start: float, end: float, layout: str = "split"):
     start, end = float(start), float(end)
     if end - start < 0.05:
         raise OpError("set_layout needs end after start")
-    lanes = [ln for ln in (p.lane_by_role("face"), p.lane_by_role("screen")) if ln is not None]
+    lanes = [ln for ln in p.lanes if any(p.clip_role(c) in ("face", "screen") and c.video for c in ln.clips)]
     if not lanes:
         raise OpError("no face or screen lane to lay out")
     for lane in lanes:
         if lane.locked:
-            raise OpError(f"lane '{lane.name}' is locked")
+            raise OpError("This lane is locked")
     for t in (start, end):
         links: dict[str, str] = {}
         for lane in lanes:
             for clip in list(lane.clips):
-                split_clip(lane, clip, t, links)
+                if p.clip_role(clip) in ("face", "screen") and clip.video:
+                    split_clip(lane, clip, t, links)
             lane.clips.sort(key=lambda c: c.start)
     screens, n = has_screen(p), 0
     for lane in lanes:
         for clip in lane.clips:
-            if clip.start >= start - EPS and clip.end <= end + EPS:
-                clip.transform = _layouts.named(p.sequence, name, lane.role, p.media.get(clip.media), screens)
+            if (p.clip_role(clip) in ("face", "screen") and clip.video
+                    and clip.start >= start - EPS and clip.end <= end + EPS):
+                clip.transform = _layouts.named(p.sequence, name, p.clip_role(clip), p.media.get(clip.media), screens)
                 n += 1
     return f"layout {name} on {n} clip(s) from {start:.2f}s to {end:.2f}s"
 
@@ -100,13 +101,13 @@ def reset_layout(p: Project, clips=None):
     """Put clips back in their default place for this canvas shape (all face and screen clips
     when none are named)."""
     targets = [get(p, cid) for cid in ids(clips)] if clips else \
-        [(lane, c) for lane, c in p.clips() if lane.role in ("face", "screen")]
+        [(lane, c) for lane, c in p.clips() if p.clip_role(c) in ("face", "screen") and c.video]
     screens = has_screen(p)
     for lane, clip in targets:
         m = p.media.get(clip.media)
-        if lane.kind == "blur" or m is None:
+        if clip.effect == "blur" or m is None:
             continue
-        clip.transform = layout.for_media(p.sequence, m, lane.role, screens)
+        clip.transform = layout.for_media(p.sequence, m, p.clip_role(clip), screens)
     return f"reset the layout of {len(targets)} clip(s)"
 
 
@@ -122,7 +123,7 @@ def set_volume(p: Project, clips, volume: float):
 def set_blur(p: Project, clips, strength: float):
     for cid in ids(clips):
         lane, clip = get(p, cid)
-        if lane.kind != "blur":
+        if clip.effect != "blur":
             raise OpError(f"{cid} is not a blur")
         clip.strength = _clamp(strength, 1.0, 100.0)
     return None
@@ -130,14 +131,22 @@ def set_blur(p: Project, clips, strength: float):
 
 @op("link")
 def link(p: Project, clips):
-    targets = [get(p, cid)[1] for cid in ids(clips)]
+    targets = {c.id: c for cid in ids(clips) for c in p.linked(get(p, cid)[1])}
     if len(targets) < 2:
         raise OpError("link needs two clips or more")
     shared = new_id("link")
-    for clip in targets:
-        for other in p.linked(clip):
-            other.link = shared
+    for clip in targets.values():
+        clip.link = shared
+        clip.explicit_link = True
     return f"linked {len(targets)} clips"
+
+
+@op("restore_link")
+def restore_link(p: Project, clip: str):
+    _, selected = get(p, clip)
+    if not selected.link or selected.explicit_link:
+        raise OpError("This clip has no saved link to restore")
+    return link(p, [c.id for _, c in p.clips() if c.link == selected.link and not c.explicit_link])
 
 
 @op("unlink")
@@ -145,6 +154,7 @@ def unlink(p: Project, clips):
     for cid in ids(clips):
         for clip in p.linked(get(p, cid)[1]):
             clip.link = ""
+            clip.explicit_link = False
     return None
 
 

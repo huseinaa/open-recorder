@@ -33,5 +33,5 @@ Layout (what is on screen decides it)
 - 9:16 safe zone: keep faces, text and anything important inside x 0.06 to 0.94 and y 0.14 to 0.75; a phone
   app covers the rest.
 - No flashes: change the face and the screen at the same moment (set_layout does both), and never leave
-  an empty gap on the face or screen lane in the middle of the video (it shows as a black frame).
+  an empty gap between face or screen clips in the middle of the video (it shows as a black frame).
 """

@@ -26,7 +26,7 @@ export function showEditor() {
 }
 
 export function openState(s) {
-  set({ selection: [], playhead: 0, chat: [] });
+  set({ selection: [], focus: null, pasteLane: null, playhead: 0, chat: [] });
   loadState(s);
   showEditor();
 }
@@ -60,7 +60,7 @@ function renderTopbar() {
     const rec = h('button', { class: `record-btn ${state.recording ? 'live' : ''}`, id: 'record-btn', onclick: record,
       title: 'Record a take into this project (R)' }, h('span', { class: 'dot' }), state.recording ? 'Recording…' : 'Record');
     const undoBtn = iconButton('undo', 'Undo (Ctrl+Z)', undo, { disabled: !state.undo });
-    const redoBtn = iconButton('redo', 'Redo (Ctrl+Shift+Z)', redo, { disabled: !state.redo });
+    const redoBtn = iconButton('redo', 'Redo (Ctrl+Y)', redo, { disabled: !state.redo });
     undoBtn.id = 'undo-btn';
     redoBtn.id = 'redo-btn';
     bar.append(rec, h('div', { class: 'group' }, undoBtn, redoBtn),
@@ -75,8 +75,8 @@ subscribe(keys => {
   if (state.screen !== 'editor') return;
   if (keys.has('undo') || keys.has('redo')) {
     const u = document.getElementById('undo-btn'), r = document.getElementById('redo-btn');
-    if (u) { u.disabled = !state.undo; u.title = state.undo ? `Undo ${state.undo} (Ctrl+Z)` : 'Nothing to undo'; }
-    if (r) { r.disabled = !state.redo; r.title = state.redo ? `Redo ${state.redo} (Ctrl+Shift+Z)` : 'Nothing to redo'; }
+    if (u) u.disabled = !state.undo;
+    if (r) r.disabled = !state.redo;
   }
   if (keys.has('name')) {
     const n = document.getElementById('project-name');

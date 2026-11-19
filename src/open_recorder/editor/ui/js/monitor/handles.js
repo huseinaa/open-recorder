@@ -17,7 +17,7 @@ export class Handles {
   target() {
     if (!state.project) return null;
     const { lane, clip } = focusClip();
-    if (!clip || lane.kind === 'audio' || !clip.video && lane.kind !== 'blur' || lane.hidden || lane.locked) return null;
+    if (!clip || !clip.video && clip.effect !== 'blur' || lane.hidden || lane.locked) return null;
     const t = state.playhead;
     const end = clip.start + clip.src_out - clip.src_in;
     if (t < clip.start - 1e-4 || t >= end) return null;
@@ -37,7 +37,7 @@ export class Handles {
     Object.assign(box.style, { left: `${t.x * W * s}px`, top: `${t.y * H * s}px`, width: `${t.w * W * s}px`, height: `${t.h * H * s}px` });
     box.addEventListener('pointerdown', e => this.drag(e, clip, lane, e.target.dataset.corner || null));
     this.overlay.append(box);
-    if (lane.kind !== 'blur') this.overlay.append(this.minibar(clip, t, W, H, s));
+    if (clip.effect !== 'blur') this.overlay.append(this.minibar(clip, t, W, H, s));
   }
 
   minibar(clip, t, W, H, s) {
@@ -68,8 +68,9 @@ export class Handles {
     const x = (e.clientX - r.left) / s / W, y = (e.clientY - r.top) / s / H;
     const t = state.playhead;
     for (const lane of state.project?.lanes || []) {     // top lane first
-      if (lane.kind === 'audio' || lane.hidden) continue;
+      if (lane.hidden) continue;
       for (const c of lane.clips) {
+        if (!c.video && c.effect !== 'blur') continue;
         const end = c.start + c.src_out - c.src_in;
         const b = c.transform;
         if (t >= c.start && t < end && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
@@ -88,7 +89,7 @@ export class Handles {
     const s = this.getScale();
     const start = { ...clip.transform };
     const x0 = e.clientX, y0 = e.clientY;
-    const free = lane.kind === 'blur' || e.shiftKey;
+    const free = clip.effect === 'blur' || e.shiftKey;
     const aspect = (start.w * W) / (start.h * H);
     let current = start;
     const target = e.currentTarget;

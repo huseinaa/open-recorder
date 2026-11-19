@@ -86,7 +86,7 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
             if dur <= 0:
                 continue
             when = f"enable='between(t,{s:.3f},{e:.3f})'"
-            if lane.kind == "blur":
+            if clip.effect == "blur":
                 if lane.hidden or not want_video:
                     continue
                 x, y, w, h = blur_box(clip, cw, ch)
@@ -98,7 +98,7 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
             m = project.media.get(clip.media)
             if m is None:
                 continue
-            video = want_video and lane.kind == "video" and clip.video and m.has_video and not lane.hidden
+            video = want_video and clip.video and m.has_video and not lane.hidden
             sound = want_audio and clip.audio and m.has_audio and not lane.muted
             if not (video or sound):
                 continue

@@ -1,12 +1,12 @@
 // Commands shared by buttons, shortcuts, the inspector and the timeline.
 import { call, edit } from './bridge.js';
 import { clamp, toast } from './dom.js';
-import { focusClip, loadState, projectDuration, set, state } from './store.js';
+import { focusClip, linkedIds, loadState, projectDuration, set, state } from './store.js';
 
 export const ctx = { player: null };   // the monitor's player, set when the editor opens
 
-export function seek(t) {
-  t = clamp(t, 0, Math.max(projectDuration(), 0));
+export function seek(t, beyondEnd = false) {
+  t = beyondEnd ? Math.max(0, t) : clamp(t, 0, projectDuration());
   set({ playhead: t });
   ctx.player && ctx.player.seek(t);
 }
@@ -20,20 +20,34 @@ export function step(frames) {
   seek(Math.round(state.playhead * fps + frames) / fps);
 }
 
-export async function undo() {
-  try {
-    const res = await call('undo');
-    loadState(res.state);
-    if (res.label) toast(`Undone: ${res.label}`);
-  } catch (e) { /* toast shown */ }
+let commands = Promise.resolve();
+function timelineCommand(name, args, after = () => {}) {
+  const folder = state.folder;
+  commands = commands.then(async () => {
+    if (state.screen !== 'editor' || state.folder !== folder || state.editing) return;
+    try {
+      const res = await call(name, ...args);
+      if (state.screen !== 'editor' || state.folder !== folder) return;
+      if (res.state) loadState(res.state);
+      if (res.clipboard !== undefined) set({ clipboard: res.clipboard });
+      after(res);
+    } catch (e) { /* toast shown */ }
+  });
+  return commands;
 }
 
-export async function redo() {
-  try {
-    const res = await call('redo');
-    loadState(res.state);
-    if (res.label) toast(`Redone: ${res.label}`);
-  } catch (e) { /* toast shown */ }
+export function undo() { return timelineCommand('undo', []); }
+export function redo() { return timelineCommand('redo', []); }
+
+export function copySelected(cut = false) {
+  const ids = [...new Set(state.selection.flatMap(linkedIds))];
+  if (ids.length) return timelineCommand('copy_clips', [ids, cut]);
+}
+
+export function pasteClips(start = state.playhead, lane = state.pasteLane) {
+  return timelineCommand('paste_clips', [start, lane], res => {
+    if (res.clips.length) select(res.clips);
+  });
 }
 
 export function select(ids, add = false, focus = null) {
@@ -53,12 +67,25 @@ export async function deleteSelected(ripple = false) {
   set({ selection: [] });
 }
 
-export async function addRecording(id, start = null) {
-  return edit([{ op: 'add_recording', recording: id, start }], 'Add take');
+export function recordingOps(id, start) {
+  return [{ op: 'add_recording', recording: id, start, gap_only: true }];
 }
 
-export async function addMedia(key, lane = null, start = null) {
-  return edit([{ op: 'add_clip', media: key, lane, start }], 'Add clip');
+export function mediaOps(key, lane, start) {
+  let at = start;
+  return (Array.isArray(key) ? key : [key]).map(media => {
+    const op = { op: 'add_clip', media, lane, start: at, gap_only: true };
+    if (at !== null) at += state.media[media]?.kind === 'image' ? 5 : state.media[media]?.duration || 0;
+    return op;
+  });
+}
+
+export function addRecording(id) {
+  return edit(recordingOps(id, null), 'Add take');
+}
+
+export function addMedia(key) {
+  return edit(mediaOps(key, null, null), 'Add clip');
 }
 
 export async function record() {

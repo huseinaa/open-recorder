@@ -9,7 +9,7 @@ from ..model import FITS, IMAGE_SECONDS, Clip, Project, new_id
 from ..timeline import is_free, lane_end
 from .lanes import make_lane
 from .registry import OpError, op
-from .util import get, get_lane, insert, r
+from .util import get, get_lane, insert as insert_clip, place_in_gaps, r, splice_time
 
 
 def _media(p: Project, key: str):
@@ -20,9 +20,9 @@ def _media(p: Project, key: str):
 
 
 def _free_lane(p: Project, kind: str, start: float, end: float):
-    """The first lane of this kind (not a face or screen lane) with room, or a new one."""
+    """The first unlocked lane with room, or a new lane."""
     for lane in p.lanes:
-        if lane.kind == kind and not lane.role and not lane.locked and is_free(lane, start, end):
+        if not lane.locked and is_free(lane, start, end):
             return lane
     return make_lane(p, kind)
 
@@ -30,8 +30,9 @@ def _free_lane(p: Project, kind: str, start: float, end: float):
 @op("add_clip")
 def add_clip(p: Project, media: str, lane: str | None = None, start: float | None = None,
              src_in: float = 0.0, src_out: float | None = None, x: float | None = None, y: float | None = None,
-             w: float | None = None, h: float | None = None, fit: str | None = None):
-    """Put a file on the timeline. Without a lane: a free lane of the right kind, or a new one.
+             w: float | None = None, h: float | None = None, fit: str | None = None, insert: bool = False,
+             gap_only: bool = False):
+    """Put a file on any lane. insert=True makes room across unlocked lanes.
     Without a start: at the end of that lane. x y w h (fractions of the canvas) place it as it lands,
     for an image that floats over the face or covers the frame."""
     m = _media(p, media)
@@ -44,24 +45,18 @@ def add_clip(p: Project, media: str, lane: str | None = None, start: float | Non
     kind = "audio" if m.kind == "audio" else "video"
     if lane:
         target = get_lane(p, lane)
-        if target.kind == "blur":
-            raise OpError("files cannot go on a blur lane")
-        if target.kind == "audio" and not m.has_audio:
-            raise OpError("this file has no sound for an audio lane")
-        if target.kind == "video" and m.kind == "audio":
-            raise OpError("a sound file goes on an audio lane")
-        kind = target.kind
     at = float(start) if start is not None else None
     if not lane:
         target = _free_lane(p, kind, at or 0.0, (at or 0.0) + (src_out - src_in)) if at is not None \
-            else next((ln for ln in p.lanes if ln.kind == kind and not ln.role), None) or make_lane(p, kind)
+            else next((ln for ln in p.lanes if not ln.locked), None) or make_lane(p, kind)
     if at is None:
         at = lane_end(target)
     clip = Clip(id=new_id("clip"), media=m.key, start=r(max(0.0, at)), src_in=r(src_in), src_out=r(src_out),
-                video=kind == "video" and m.has_video, audio=m.has_audio,
-                transform=layout.for_media(p.sequence, m, target.role))
+                video=m.has_video, audio=m.has_audio,
+                role="face" if m.role == "camera" else m.role,
+                transform=layout.for_media(p.sequence, m))
     if target.locked:
-        raise OpError(f"lane '{target.name}' is locked")
+        raise OpError("This lane is locked")
     t = clip.transform
     for key, value in (("x", x), ("y", y), ("w", w), ("h", h)):
         if value is not None:
@@ -70,8 +65,13 @@ def add_clip(p: Project, media: str, lane: str | None = None, start: float | Non
         if fit not in FITS:
             raise OpError(f"fit must be one of {', '.join(FITS)}")
         t.fit = fit
-    insert(target, clip)
-    return f"added {m.key} on {target.name} at {clip.start:.2f}s ({clip.id})"
+    if gap_only:
+        place_in_gaps([(target, clip)])
+    else:
+        if insert:
+            splice_time(p, clip.start, clip.start, clip.duration)
+        insert_clip(target, clip)
+    return f"added {m.key} on {target.id} at {clip.start:.2f}s ({clip.id})"
 
 
 def _role_lane(p: Project, role: str):
@@ -86,9 +86,10 @@ def _role_lane(p: Project, role: str):
 
 
 @op("add_recording")
-def add_recording(p: Project, recording: str, start: float | None = None):
-    """Put a recording on the timeline: the face (with the voice) on the FACE + VOICE lane, the
-    screen on the SCREEN lane, lined up with the recording's screen_offset and linked."""
+def add_recording(p: Project, recording: str, start: float | None = None, insert: bool = False,
+                  gap_only: bool = False):
+    """Add face and screen clips on separate lanes, lined up with screen_offset.
+    insert=True makes room for the whole recording across all unlocked lanes."""
     parts = {m.role: m for m in p.media.values() if m.recording == recording}
     if not parts:
         raise OpError(f"no recording '{recording}'")
@@ -98,21 +99,29 @@ def add_recording(p: Project, recording: str, start: float | None = None):
     if start is None:
         start = max(lane_end(face_lane) if face_lane else 0.0, lane_end(screen_lane) if screen_lane else 0.0)
     t0 = max(0.0, float(start))
-    link = new_id("link") if cam and scr else ""
+    link = new_id("link") if cam and scr and p.version < 2 else ""
     made = []
     if cam:
         made.append((face_lane, Clip(id=new_id("clip"), media=cam.key, start=r(t0), src_in=0.0,
-                                     src_out=r(cam.duration), audio=cam.has_audio, link=link,
+                                     src_out=r(cam.duration), audio=cam.has_audio, link=link, role="face",
                                      transform=layout.face(p.sequence, bool(scr), scr))))
     if scr:
         offset = scr.offset if cam else 0.0  # screen time = camera time + offset
         start_at, src_in = (t0, offset) if offset >= 0 else (t0 - offset, 0.0)
         made.append((screen_lane, Clip(id=new_id("clip"), media=scr.key, start=r(start_at), src_in=r(src_in),
-                                       src_out=r(scr.duration), audio=scr.has_audio and not cam, link=link,
+                                       src_out=r(scr.duration), audio=scr.has_audio and not cam, link=link, role="screen",
                                        transform=layout.screen(p.sequence, scr))))
-    for lane, clip in made:
-        if clip.duration >= 0.05:
-            insert(lane, clip)
+    if any(lane.locked for lane, _ in made):
+        raise OpError("a locked lane cannot change")
+    if gap_only:
+        place_in_gaps([(lane, clip) for lane, clip in made if clip.duration >= 0.05])
+    else:
+        if insert:
+            splice_time(p, t0, t0, max((c.end - t0 for _, c in made), default=0.0))
+        for lane, clip in made:
+            if clip.duration < 0.05:
+                continue
+            insert_clip(lane, clip)
     return f"added recording {recording} at {t0:.2f}s"
 
 
@@ -128,26 +137,31 @@ def add_blur(p: Project, start: float, end: float, x: float | None = None, y: fl
         if value is not None:
             setattr(box, key, min(max(float(value), 0.0), 1.0))
     target = get_lane(p, lane) if lane else _free_lane(p, "blur", start, end)
-    if target.kind != "blur":
-        raise OpError("a blur goes on a blur lane")
+    if target.locked:
+        raise OpError("a locked lane cannot change")
     clip = Clip(id=new_id("clip"), media="", start=r(start), src_in=0.0, src_out=r(end - start),
-                video=True, audio=False, transform=box, strength=max(1.0, min(float(strength), 100.0)))
-    insert(target, clip)
+                video=True, audio=False, effect="blur", transform=box, strength=max(1.0, min(float(strength), 100.0)))
+    insert_clip(target, clip)
     return f"added a blur from {start:.2f}s to {end:.2f}s ({clip.id})"
 
 
 @op("detach_audio")
 def detach_audio(p: Project, clip: str):
-    """Move a clip's sound to an audio lane as its own linked clip; the video clip goes silent."""
+    """Move a clip's sound onto a free lane as its own linked clip; the video clip goes silent."""
     lane, main = get(p, clip)
-    if lane.kind != "video" or not main.audio:
+    if lane.locked:
+        raise OpError("a locked lane cannot change")
+    if main.effect or not main.video or not main.audio:
         raise OpError("this clip has no sound to detach")
     sound = copy.deepcopy(main)
     sound.id, sound.video, sound.audio = new_id("clip"), False, True
     main.audio = False
-    if not main.link:
-        main.link = new_id("link")
-    sound.link = main.link
+    if p.version < 2:
+        if not main.link:
+            main.link = new_id("link")
+        sound.link = main.link
+    else:
+        sound.link, sound.explicit_link = "", False
     target = _free_lane(p, "audio", sound.start, sound.end)
-    insert(target, sound)
-    return f"moved the sound of {main.id} to {target.name}"
+    insert_clip(target, sound)
+    return f"moved the sound of {main.id} to {target.id}"

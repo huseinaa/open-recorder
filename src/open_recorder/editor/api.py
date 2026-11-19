@@ -95,12 +95,24 @@ class Api:
         return self._ctl.apply(ops, label)
 
     @safe
+    def preview(self, ops):
+        return self._ctl.preview(ops)
+
+    @safe
     def undo(self):
         return self._ctl.undo()
 
     @safe
     def redo(self):
         return self._ctl.redo()
+
+    @safe
+    def copy_clips(self, clips, cut=False):
+        return self._ctl.need().copy_clips(clips, cut)
+
+    @safe
+    def paste_clips(self, start, lane=None):
+        return self._ctl.need().paste_clips(start, lane)
 
     @safe
     def import_files(self):

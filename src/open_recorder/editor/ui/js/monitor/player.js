@@ -31,14 +31,15 @@ export class Player {
     this.items = items;
     const live = new Set(items.map(i => i.clip.id));
     for (const [id, rec] of this.els) {
-      if (!live.has(id) || rec.media !== this.mediaUrl(items.find(i => i.clip.id === id))) this.drop(id);
+      const item = items.find(i => i.clip.id === id);
+      if (!live.has(id) || rec.media !== this.mediaUrl(item) || rec.videoEnabled !== item.clip.video) this.drop(id);
     }
     this.sync(true);
   }
 
   mediaUrl(item) {
     if (!item) return null;
-    return item.lane.kind === 'blur' ? 'blur' : (this.media[item.clip.media] || {}).url || null;
+    return item.clip.effect === 'blur' ? 'blur' : (this.media[item.clip.media] || {}).url || null;
   }
 
   drop(id) {
@@ -55,15 +56,15 @@ export class Player {
     const { lane, clip } = item;
     const m = this.media[clip.media] || {};
     let el, video = null;
-    if (lane.kind === 'blur') {
+    if (clip.effect === 'blur') {
       el = document.createElement('div');
       el.className = 'layer blur';
-    } else if (lane.kind === 'audio' || !clip.video || m.kind === 'audio') {
+    } else if (!clip.video || m.kind === 'audio') {
       el = video = document.createElement('audio');
       el.preload = 'auto';
       el.src = m.url;
       this.audioBox.append(el);
-      rec = { el, video, media: m.url, audioOnly: true };
+      rec = { el, video, media: m.url, audioOnly: true, videoEnabled: clip.video };
       this.els.set(clip.id, rec);
       return rec;
     } else if (m.kind === 'image') {
@@ -85,7 +86,7 @@ export class Player {
     }
     el.dataset.clip = clip.id;
     this.stage.append(el);
-    rec = { el, video, media: this.mediaUrl(item) };
+    rec = { el, video, media: this.mediaUrl(item), videoEnabled: clip.video };
     this.els.set(clip.id, rec);
     return rec;
   }
@@ -103,7 +104,7 @@ export class Player {
     s.borderRadius = t.mask === 'circle' ? '50%' : t.mask === 'square' ? `${r}px` : '0';
     s.clipPath = t.mask === 'circle' ? `circle(${Math.min(w, h) / 2}px at 50% 50%)` : t.mask === 'square' ? `inset(0 round ${r}px)` : 'none';
     rec.el.classList.toggle('cover', t.fit === 'cover');
-    if (item.lane.kind === 'blur') s.setProperty('--blur', `${item.clip.strength / 2}px`);
+    if (item.clip.effect === 'blur') s.setProperty('--blur', `${item.clip.strength / 2}px`);
   }
 
   preview(id, transform) {

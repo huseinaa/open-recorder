@@ -42,8 +42,9 @@ It's the tool I use every day. Here's how to use it too.
 - **Projects.** Pick one folder on the first launch. *Record now* saves straight into it; every
   *New project* is a named folder inside it, and every take you record in a project lands on its
   timeline.
-- **A simple timeline**, laid out like the big editors but with only what you need: lanes for your
-  face and voice, your screen, B-roll, music and blurs. Split, trim, move, delete, close gaps, split
+- **A simple timeline** with identical lanes that accept video, images, sound and blur clips.
+  Restore trimmed footage by dragging an edge, and insert clips with later material moving together.
+  Split, trim, move, delete, close gaps, split
   the sound from the picture, undo everything.
 - **Your face where you want it.** Drag it, resize it, make it a circle or a rounded square. It
   starts bottom-left, the way it was recorded.
@@ -149,26 +150,39 @@ Want just the bar, no editor? `open-recorder --record`. Want the editor straight
 
 ### Editing
 
-The editor has four panels: **Project** (your takes and files) on the left, **Program** (the video)
+The editor has four panels: **Project** (your original source files) on the left, **Program** (the video)
 in the middle, **Effect Controls** and **AI** on the right, and the **timeline** across the bottom.
 
-- Drag a take or a file onto the timeline, or double-click it. Drop files in from Explorer too.
-- Click a clip to select it. Your face and screen are linked, so they move and cut together; the
-  chain button in the timeline turns that off.
+- Drag a file to a gap on a lane, or double-click it to append it. Right-click a recorded source
+  for **Add face and screen** to place both in sync.
+- With Selection, drag either edge to shorten a clip or restore available footage within its lane.
+  Use the Ripple tool to trim and shift later material.
+- Each original file appears once in **Project**, including after splitting and trimming its clips.
+- Ctrl-click to toggle clips, Shift-click to add them, or drag a selection box from empty timeline
+  space. Drag any selected clip to move the group left, right, up or down with its spacing intact.
+- A move or paste needs enough space for every clip on its destination lane. Drag beyond the top
+  or bottom lane to create lanes. Escape cancels a drag.
+- Edit clips independently or select several and choose **Link clips**. The timeline chain button
+  controls whether active links select together. Right-click a clip from a legacy group and choose
+  **Restore saved link** to reactivate the group.
+- Copy or cut selected clips, then paste at the playhead on the last lane you clicked. Paste uses
+  the original lanes until you choose a destination. Right-click a timeline position for **Paste here**.
 - Select your face clip and drag it on the video, pull a corner to resize it, and pick circle,
   square or none in the small bar above it.
-- Right-click a take or a file to delete it. It goes to the Recycle Bin, and its clips leave the
+- Right-click a source file to delete it. It goes to the Recycle Bin, and its clips leave the
   timeline. A file you linked from another folder is only removed from the project.
-- **+ Lane** adds a lane for B-roll, music or a blur.
+- **Add Lane** adds an unnamed lane for any clip type. Each lane has hide, mute, lock and ordering
+  controls. The blur button adds a blur clip at the playhead.
 - **Export** (top right) renders an MP4 into the project's `Exports` folder.
 
 | Shortcut | What it does |
 |---|---|
 | `Space` | play / pause |
-| `V` / `C` / `B` / `H` | Selection, Razor (click to split), Ripple trim (shorten and close the gap), Hand |
+| `V` / `C` / `B` / `H` | Selection (move and trim), Razor, Ripple trim, Hand |
 | `S` | split at the playhead |
 | `Delete` / `Shift+Delete` | delete / delete and close the gap |
-| `Ctrl+Z` / `Ctrl+Shift+Z` | undo / redo |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | copy / cut / paste clips |
+| `Ctrl+Z` / `Ctrl+Y` | undo / redo |
 | `Left` / `Right` | one frame back / forward (`Shift` for one second) |
 | `Home` / `End` | start / end |
 | `+` / `-`, `Ctrl` + wheel | zoom the timeline |

@@ -13,16 +13,25 @@ If the request is unclear or impossible, return no ops and say what you need.
 
 How the timeline works
 - Times are timeline seconds unless a field says otherwise. Lanes are listed top first; the top lane is
-  drawn over the lanes below it. A recording is two linked clips: the face (camera, with the voice) on
-  FACE + VOICE and the screen on SCREEN. Linked clips are cut, moved and deleted together.
+  drawn over the lanes below it. Every lane accepts video, images, audio and blur clips. A recording
+  is two linked clips: the face (camera, with the voice) and the screen. Their roles travel with them
+  between lanes. Linked clips are cut, moved and deleted together.
 - Boxes (x, y, w, h) are fractions of the canvas, 0 to 1, from the top-left corner.
 
 Ops (use only the ids listed in the prompt; never invent a clip, lane or media id)
 - cut_range start end [lanes] [ripple=true]: remove that stretch of time from every unlocked lane (or the
   named lanes) and close the gap. The main tool for removing silences, mistakes and retakes.
-- split t [clips]; delete clips; ripple_delete clips; trim clip [start] [end]; move clip start [lane]
-- add_recording recording [start]; add_clip media [lane] [start] [src_in] [src_out] [x y w h] [fit] (src
-  times are in the file; the box places it as it lands); add_lane kind [name] [index];
+- split t [clips]; delete clips; ripple_delete clips; trim clip [start] [end] [ripple=false];
+  move clip start [lane] [insert=false]. Ripple trims restore source footage or shorten it and shift
+  all unlocked lanes together. A left ripple trim keeps the clip's timeline start anchored.
+- move_clips clips delta [lane_offset=0] [link=true] [insert=true]: move the selection together,
+  preserving time gaps and lane spacing. Positive lane_offset moves down, negative moves up and
+  creates lanes at the edges. Empty destinations accept it directly; occupied destinations insert
+  its full time span once across unlocked lanes. Locked source clips stay fixed; locked destinations
+  reject the move.
+- add_recording recording [start] [insert=false]; add_clip media [lane] [start] [src_in] [src_out]
+  [x y w h] [fit] [insert=false] (src times are in the file; the box places it as it lands).
+  insert=true splits crossing clips and makes room across all unlocked lanes; add_lane [kind] [index];
   set_lane lane [name] [hidden] [muted] [locked]
 - add_blur start end [x y w h] [strength]; set_blur clips strength
 - detach_audio clip; set_volume clips volume (1 = normal, 0 = silent)
@@ -109,20 +118,22 @@ def describe_project(project: Project) -> list[str]:
            f"LENGTH {fmt(project.duration)}s.", "", "LANES (top first):"]
     for lane in project.lanes:
         flags = [f for f in ("hidden", "muted", "locked") if getattr(lane, f)]
-        out.append(f"- {lane.id} \"{lane.name}\" {lane.kind}" + (f" role={lane.role}" if lane.role else "")
+        out.append(f"- {lane.id}"
                    + (f" [{', '.join(flags)}]" if flags else ""))
         for c in sorted(lane.clips, key=lambda c: c.start):
             t = c.transform
             bits = [f"{fmt(c.start)}-{fmt(c.end)}"]
-            if lane.kind == "blur":
-                bits.append(f"strength {c.strength:g}")
+            if c.effect == "blur":
+                bits.append(f"blur strength {c.strength:g}")
             else:
                 bits.append(f"{c.media} file {fmt(c.src_in)}-{fmt(c.src_out)}")
                 bits.append("sound" if c.audio else "no sound")
+                if project.clip_role(c):
+                    bits.append(f"role={project.clip_role(c)}")
                 if c.volume != 1:
                     bits.append(f"volume {c.volume:g}")
             bits.append(f"box {t.x:.2f},{t.y:.2f},{t.w:.2f},{t.h:.2f}" + (f" mask {t.mask}" if t.mask != "none" else ""))
-            if c.link:
+            if project.active_link(c):
                 bits.append(f"link {c.link}")
             out.append(f"    {c.id}: " + ", ".join(bits))
     out += ["", "MEDIA:"]
