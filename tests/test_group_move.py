@@ -58,6 +58,23 @@ def test_vertical_move_within_existing_lanes_keeps_other_material_fixed(selectio
     assert moved.find("c")[1].start == 20 and moved.find("d")[1].start == 12
 
 
+@pytest.mark.parametrize("overlap,blocked", [(0.000001, False), (1 / 30, True)])
+def test_gap_only_group_move_accepts_a_rounded_seam_but_rejects_a_real_overlap(project, overlap, blocked):
+    first = Clip(id="first", media="broll.mp4", start=0, src_in=1.14, src_out=4.006667)
+    second = Clip(id="second", media=first.media, start=round(first.end - overlap, 6), src_in=4, src_out=6)
+    project.lanes = [Lane(id="source", name="", clips=[first, second]), Lane(id="destination", name="")]
+    operation = {"op": "move_clips", "clips": [first.id, second.id], "delta": 0,
+                 "lane_offset": 1, "gap_only": True}
+    if blocked:
+        with pytest.raises(OpError, match="enough space"):
+            apply(project, [operation])
+        assert not project.lanes[1].clips
+    else:
+        moved, _ = apply(project, [operation])
+        assert not moved.lanes[0].clips
+        assert moved.lanes[1].clips == [first, second]
+
+
 def test_left_boundary_clamps_the_whole_group(selection_project):
     moved = move(selection_project, delta=-100)
     assert moved.find("a")[1].start == 0

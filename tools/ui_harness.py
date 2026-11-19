@@ -89,7 +89,7 @@ def verify_timeline_gestures(page, ctl, pump, shot):
         page.evaluate("""async payload => {
             const { loadState, set } = await import('./js/store.js');
             loadState(payload);
-            set({ tool: 'select', snap: false, link: true, pps: 45, playhead: 0, selection: [], focus: null, pasteLane: null });
+            set({ tool: 'select', snap: false, link: true, pps: 45, playhead: 0, selection: [], focus: null });
         }""", ctl.session.state())
         pump(250)
         page.locator('.tl-scroll').evaluate('(el) => { el.scrollLeft = 0; el.scrollTop = 0; }')
@@ -124,6 +124,13 @@ def verify_timeline_gestures(page, ctl, pump, shot):
     middle = next(c for c in face.clips if c.start == 4).id
     later = next(c for c in face.clips if c.start == 8).id
     show(base)
+    verify_timeline_zoom(page, pump)
+    show(base)
+    first = face.clips[0]
+    row = page.locator(f'.lane[data-lane="{face.id}"]')
+    clip = row.locator(f'.clip[data-clip="{first.id}"]')
+    assert abs(clip.bounding_box()['x'] - row.bounding_box()['x']) < 1
+    assert page.locator('.playhead').evaluate('(el) => el.style.left') == '0px'
     page.keyboard.press('b')
     before = snapshot()
     preview = drag_edge(middle, 'r', -1)
@@ -185,7 +192,7 @@ def verify_timeline_gestures(page, ctl, pump, shot):
     source = page.locator('.bin-item').filter(has_text='camera_20261112_102200.mp4').bounding_box()
     page.mouse.move(source['x'] + 30, source['y'] + 30)
     page.mouse.down()
-    page.mouse.move(destination['x'] + 12 + 6 * 45, destination['y'] + 25, steps=15)
+    page.mouse.move(destination['x'] + 6 * 45, destination['y'] + 25, steps=15)
     pump(250)
     assert page.locator('.tl-feedback:visible').count() == 1
     page.mouse.up()
@@ -194,7 +201,7 @@ def verify_timeline_gestures(page, ctl, pump, shot):
     page.locator('.toast').filter(has_text="enough space").locator('button').click()
     page.mouse.move(source['x'] + 30, source['y'] + 30)
     page.mouse.down()
-    page.mouse.move(destination['x'] + 12 + 13 * 45, destination['y'] + 25, steps=15)
+    page.mouse.move(destination['x'] + 13 * 45, destination['y'] + 25, steps=15)
     page.mouse.up()
     pump(350)
     clips = ctl.session.project.lane(face.id).clips
@@ -271,6 +278,66 @@ def verify_timeline_gestures(page, ctl, pump, shot):
 
 
 
+def verify_timeline_zoom(page, pump):
+    scroll = page.locator('.tl-scroll')
+
+    def view():
+        return scroll.evaluate("""async el => {
+            const { state } = await import('./js/store.js');
+            return { scale: state.pps, time: state.playhead, left: el.scrollLeft, width: el.clientWidth,
+                offset: parseFloat(el.querySelector('.playhead').style.left) - el.scrollLeft };
+        }""")
+
+    def setup(pps, playhead, left):
+        page.evaluate("""async patch => (await import('./js/store.js')).set(patch)""",
+                      {'pps': pps, 'playhead': playhead})
+        pump(200)
+        scroll.evaluate('(el, left) => { el.scrollLeft = left; }', left)
+        pump(100)
+
+    def stays_anchored(action, zoom_in):
+        before = view()
+        action()
+        pump(200)
+        after = view()
+        assert after['scale'] != before['scale']
+        assert (after['scale'] > before['scale']) == zoom_in
+        assert after['time'] == before['time']
+        assert abs(after['offset'] - before['offset']) < 2, (before, after)
+
+    def wheel(delta):
+        box = scroll.bounding_box()
+        page.mouse.move(box['x'] + 40, box['y'] + 45)
+        page.keyboard.down('Control')
+        page.mouse.wheel(0, delta)
+        page.keyboard.up('Control')
+
+    setup(100, 9, 500)
+    stays_anchored(lambda: page.get_by_title('Zoom in (+)').click(), True)
+    stays_anchored(lambda: page.get_by_title('Zoom out (-)').click(), False)
+    stays_anchored(lambda: page.keyboard.press('='), True)
+    stays_anchored(lambda: page.keyboard.press('-'), False)
+    stays_anchored(lambda: wheel(-100), True)
+    stays_anchored(lambda: wheel(100), False)
+    stays_anchored(lambda: page.get_by_title('Zoom', exact=True).press('ArrowRight'), True)
+
+    setup(240, 9, 0)
+    assert view()['offset'] > view()['width']
+    page.get_by_title('Zoom in (+)').click()
+    pump(200)
+    centered = view()
+    assert centered['time'] == 9
+    assert abs(centered['offset'] - centered['width'] / 2) < 2
+
+    page.get_by_title('Fit the whole timeline').click()
+    pump(200)
+    assert view()['left'] == 0
+    page.keyboard.press('Home')
+    stays_anchored(lambda: page.keyboard.press('='), True)
+    assert view()['offset'] == 0
+    print('playhead zoom checks passed')
+
+
 def verify_slide_clipboard(page, ctl, pump, show, base, media):
     project = Project.from_dict(base.to_dict())
     project.media[media.key] = media
@@ -306,7 +373,7 @@ def verify_slide_clipboard(page, ctl, pump, show, base, media):
     bounds = row.bounding_box()
     ruler = page.locator('.tl-ruler').bounding_box()
     page.keyboard.press('Control+c')
-    page.mouse.click(bounds['x'] + 12 + 11 * 45, ruler['y'] + 22)
+    page.mouse.click(bounds['x'] + 11 * 45, ruler['y'] + 22)
     page.keyboard.press('Control+v')
     pump(250)
     pasted = next(c for c in slides() if c.start == 11)
@@ -317,6 +384,15 @@ def verify_slide_clipboard(page, ctl, pump, show, base, media):
     page.keyboard.press('Control+y')
     pump(200)
     assert ctl.session.project.find(pasted.id)[1]
+    assert not page.locator('.toast').count()
+
+    page.mouse.click(bounds['x'] + 14 * 45, ruler['y'] + 22)
+    page.keyboard.press('Control+v')
+    pump(250)
+    lowest = ctl.session.project.lanes[-1]
+    assert any(c.start == 14 and c.media == media.key for c in lowest.clips)
+    page.keyboard.press('Control+z')
+    pump(200)
     assert not page.locator('.toast').count()
 
     page.evaluate("""() => {
@@ -337,12 +413,12 @@ def verify_slide_clipboard(page, ctl, pump, show, base, media):
     page.keyboard.press('Control+x')
     pump(250)
     assert not ctl.session.project.find(slide)[1]
-    page.mouse.click(bounds['x'] + 12 + 14 * 45, bounds['y'] + 25, button='right')
+    page.mouse.click(bounds['x'] + 14 * 45, bounds['y'] + 25, button='right')
     page.get_by_role('menuitem', name='Paste here').click()
     pump(250)
     restored = next(c for c in slides() if c.start == 14)
     page.keyboard.press('c')
-    page.mouse.click(bounds['x'] + 12 + 14 * 45 + 20, bounds['y'] + 25)
+    page.mouse.click(bounds['x'] + 14 * 45 + 20, bounds['y'] + 25)
     pump(250)
     assert len(slides()) == 5
     page.keyboard.press('v')
@@ -413,7 +489,7 @@ def verify_group_gestures(page, ctl, pump, show):
     # Select intersecting clips with a box drawn in each direction.
     show(p)
     bounds = page.locator('.tl-lanes').bounding_box()
-    left, right = bounds['x'] + 12 + 0.2 * 45, bounds['x'] + 12 + 7.2 * 45
+    left, right = bounds['x'] + 0.2 * 45, bounds['x'] + 7.2 * 45
     top, bottom = bounds['y'] + 1, bounds['y'] + 3 * 58 - 1
     for x0, y0, x1, y1 in [(left, top, right, bottom), (right, top, left, bottom),
                            (left, bottom, right, top), (right, bottom, left, top)]:
@@ -451,6 +527,22 @@ def verify_group_gestures(page, ctl, pump, show):
     assert ctl.session.project.find(a)[0].id == p.lanes[1].id
     assert ctl.session.project.find(b)[0].id == p.lanes[3].id
     assert [ctl.session.project.find(cid)[1].start for cid in (a, b, c, d)] == [1, 5, 12, 16]
+
+    # Adjacent prepared clips can move together onto an empty lane despite a rounded seam.
+    adjacent = Project.from_dict(p.to_dict())
+    source_lane, destination_lane = adjacent.lanes[:2]
+    first = source_lane.clips[0]
+    first.start, first.src_in, first.src_out = 0, 1.14, 4.006667
+    second = copy.deepcopy(first)
+    second.id, second.start = 'rounded-seam', 2.866666
+    source_lane.clips.append(second)
+    destination_lane.clips.clear()
+    show(adjacent)
+    click(a)
+    click(second.id, ['Control'])
+    drag(a, rows=1)
+    assert ctl.session.project.lane(source_lane.id).clips == []
+    assert ctl.session.project.lane(destination_lane.id).clips == [first, second]
 
     # Creating lanes beyond both edges keeps the selected group's lane spacing.
     for anchor, rows in [(b, -2), (a, 2)]:

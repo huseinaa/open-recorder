@@ -165,8 +165,8 @@ in the middle, **Effect Controls** and **AI** on the right, and the **timeline**
 - Edit clips independently or select several and choose **Link clips**. The timeline chain button
   controls whether active links select together. Right-click a clip from a legacy group and choose
   **Restore saved link** to reactivate the group.
-- Copy or cut selected clips, then paste at the playhead on the last lane you clicked. Paste uses
-  the original lanes until you choose a destination. Right-click a timeline position for **Paste here**.
+- Copy or cut selected clips, then paste at the playhead onto the lowest unlocked lane with room.
+  Pasting a group keeps its spacing. Right-click a timeline position for **Paste here** on that lane.
 - Select your face clip and drag it on the video, pull a corner to resize it, and pick circle,
   square or none in the small bar above it.
 - Right-click a source file to delete it. It goes to the Recycle Bin, and its clips leave the
@@ -185,7 +185,7 @@ in the middle, **Effect Controls** and **AI** on the right, and the **timeline**
 | `Ctrl+Z` / `Ctrl+Y` | undo / redo |
 | `Left` / `Right` | one frame back / forward (`Shift` for one second) |
 | `Home` / `End` | start / end |
-| `+` / `-`, `Ctrl` + wheel | zoom the timeline |
+| `+` / `-`, `Ctrl` + wheel | zoom the timeline around the playhead |
 | `R` | record a take into this project |
 | `Ctrl+E` | export |
 

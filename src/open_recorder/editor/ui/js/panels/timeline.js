@@ -5,7 +5,7 @@ import { h, iconButton, timecode } from '../dom.js';
 import { icon } from '../icons.js';
 import { projectDuration, set, state, subscribe } from '../store.js';
 import { paintVisible, renderLanes } from '../timeline/clips.js';
-import { PAD, tAt, xAt } from '../timeline/geometry.js';
+import { xAt } from '../timeline/geometry.js';
 import { renderHeads } from '../timeline/heads.js';
 import { drawRuler } from '../timeline/ruler.js';
 import { attach } from '../timeline/tools.js';
@@ -50,32 +50,38 @@ export function mount(el) {
     h('div', { class: 'tl-body' }, h('div', { class: 'tl-heads' }, heads), scroll, feedback));
   el.replaceChildren(root);
 
+  let renderedPps = state.pps;
+  let fitting = false;
   const repaint = () => requestAnimationFrame(() => paintVisible(lanes, repaint));
   const sizeContent = () => {
-    const width = Math.max(scroll.clientWidth, xAt(projectDuration(state.timelinePreview || state.project) + Math.max(30, scroll.clientWidth / state.pps * 0.5)));
+    const end = Math.max(projectDuration(state.timelinePreview || state.project), state.playhead);
+    const width = Math.max(scroll.clientWidth, xAt(end + Math.max(30, scroll.clientWidth / state.pps * 0.5)));
     content.style.width = `${width}px`;
   };
   const drawRulerNow = () => drawRuler(rulerCanvas, scroll.scrollLeft, scroll.clientWidth);
-  const placePlayhead = () => {
+  const placePlayhead = (follow = true) => {
     playhead.style.left = `${xAt(state.playhead)}px`;
     tc.textContent = timecode(state.playhead, state.project?.sequence?.fps);
-    if (state.playing) {  // keep the playhead in view while playing
+    if (follow && state.playing) {  // keep the playhead in view while playing
       const x = xAt(state.playhead);
       if (x > scroll.scrollLeft + scroll.clientWidth - 40) scroll.scrollLeft = x - 60;
     }
   };
-  const renderAll = () => {
+  const renderAll = (scrollLeft = null) => {
     if (!state.project) return;
     sizeContent();
+    if (scrollLeft !== null) scroll.scrollLeft = scrollLeft;
     renderHeads(heads);
     renderLanes(lanes, repaint);
     empty.classList.toggle('hidden', projectDuration() > 0);
     drawRulerNow();
-    placePlayhead();
+    placePlayhead(scrollLeft === null);
+    renderedPps = state.pps;
   };
   function fitAll() {
     const d = Math.max(projectDuration(), 10);
-    set({ pps: Math.max(4, (scroll.clientWidth - PAD - 40) / d) });
+    fitting = true;
+    set({ pps: Math.max(4, (scroll.clientWidth - 40) / d) });
   }
   const syncTools = () => {
     root.className = `tl tool-${state.tool}`;
@@ -93,10 +99,7 @@ export function mount(el) {
   scroll.addEventListener('wheel', e => {
     if (e.ctrlKey) {
       e.preventDefault();
-      const r = scroll.getBoundingClientRect();
-      const anchor = tAt(e.clientX - r.left + scroll.scrollLeft);
-      const offset = e.clientX - r.left;
-      set({ pps: Math.min(480, Math.max(4, state.pps * (e.deltaY < 0 ? 1.15 : 0.87))), zoomAnchor: { t: anchor, offset } });
+      if (e.deltaY) zoom(e.deltaY < 0 ? 1.15 : 0.87);
     } else if (!e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.altKey) {
       e.preventDefault();
       scroll.scrollLeft += e.deltaY;
@@ -116,11 +119,11 @@ export function mount(el) {
       scroll.classList.toggle('drop-bad', Boolean(state.timelineError));
     }
     if (keys.has('pps')) {
-      const anchor = state.zoomAnchor && typeof state.zoomAnchor === 'object' ? state.zoomAnchor
-        : { t: state.playhead, offset: xAt(state.playhead) - scroll.scrollLeft };
-      renderAll();
-      scroll.scrollLeft = Math.max(0, xAt(anchor.t) - anchor.offset);
-      state.zoomAnchor = null;
+      const playheadOffset = state.playhead * renderedPps - scroll.scrollLeft;
+      const offset = playheadOffset >= 0 && playheadOffset < scroll.clientWidth
+        ? playheadOffset : scroll.clientWidth / 2;
+      renderAll(fitting ? 0 : Math.max(0, xAt(state.playhead) - offset));
+      fitting = false;
     } else if (keys.has('timelinePreview') || keys.has('project') || keys.has('media') || keys.has('selection') || keys.has('waves')) {
       renderAll();
     } else if (keys.has('playhead')) {

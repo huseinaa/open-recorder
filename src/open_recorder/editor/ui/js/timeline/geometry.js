@@ -2,12 +2,11 @@
 import { clipEnd, state } from '../store.js';
 
 export const RULER_H = 28;
-export const PAD = 12;                      // px before time zero
 export const LANE_H = 58;
 export const SNAP_PX = 8;
 
-export const xAt = t => PAD + t * state.pps;
-export const tAt = x => Math.max(0, (x - PAD) / state.pps);
+export const xAt = t => t * state.pps;
+export const tAt = x => Math.max(0, x / state.pps);
 export const laneHeight = () => LANE_H;
 
 export function laneTops(project = state.project) {

@@ -1,6 +1,6 @@
 // The time ruler, drawn only for the part of the timeline in view (so any zoom works).
 import { state } from '../store.js';
-import { PAD, RULER_H } from './geometry.js';
+import { RULER_H, xAt } from './geometry.js';
 
 const STEPS = [1 / 30, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
 
@@ -23,8 +23,8 @@ export function drawRuler(canvas, scrollLeft, width) {
   const pps = state.pps;
   const step = STEPS.find(s => s * pps >= 80) || STEPS[STEPS.length - 1];
   const minor = step / 5;
-  const t0 = Math.max(0, (scrollLeft - PAD) / pps);
-  const t1 = (scrollLeft + width - PAD) / pps;
+  const t0 = Math.max(0, scrollLeft / pps);
+  const t1 = (scrollLeft + width) / pps;
   const css = getComputedStyle(document.documentElement);
   g.strokeStyle = css.getPropertyValue('--line-strong').trim() || '#3a3d43';
   g.fillStyle = css.getPropertyValue('--muted').trim() || '#8e929a';
@@ -32,7 +32,7 @@ export function drawRuler(canvas, scrollLeft, width) {
   g.textBaseline = 'top';
   g.beginPath();
   for (let t = Math.floor(t0 / minor) * minor; t <= t1 + minor; t += minor) {
-    const x = Math.round(PAD + t * pps - scrollLeft) + 0.5;
+    const x = Math.round(xAt(t) - scrollLeft) + 0.5;
     const major = Math.abs(t / step - Math.round(t / step)) < 1e-6;
     g.moveTo(x, major ? 12 : 20);
     g.lineTo(x, RULER_H);

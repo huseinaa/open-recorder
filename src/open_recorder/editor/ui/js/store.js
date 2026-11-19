@@ -7,7 +7,7 @@ export const state = {
   timelinePreview: null, timelineError: null, editing: false,
   selection: [],           // clip ids
   focus: null,             // the clip clicked last: Effect Controls and the canvas handles show it
-  clipboard: false, pasteLane: null,
+  clipboard: false,
   playhead: 0, playing: false,
   pps: 60, tool: 'select', snap: true, link: true,
   sideTab: 'inspector',
@@ -54,7 +54,6 @@ export function loadState(s) {
   set({ timelinePreview: sameProject && state.editing ? state.timelinePreview : null,
     project, media: s.media, folder: s.folder, name: s.name, exports: s.exports, undo: s.undo,
     redo: s.redo, clipboard: Boolean(s.clipboard),
-    pasteLane: s.project.lanes.some(lane => lane.id === state.pasteLane) ? state.pasteLane : null,
     selection: state.selection.filter(id => ids.has(id)), transcripts });
 }
 

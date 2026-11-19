@@ -45,8 +45,6 @@ export function attach({ scroll, content, lanes, ruler, playheadHead }) {
   content.addEventListener('pointerdown', e => {
     if (e.button !== 0 || state.editing || ruler.contains(e.target) || playheadHead.contains(e.target)) return;
     scroll.focus({ preventScroll: true });
-    const targetLane = laneAt(point(e).y);
-    if (targetLane) set({ pasteLane: targetLane.lane.id });
     if (state.tool === 'hand') return pan(e);
     const clipEl = e.target.closest('.clip');
     if (!clipEl) {
@@ -93,7 +91,6 @@ export function attach({ scroll, content, lanes, ruler, playheadHead }) {
     const id = e.target.closest('.clip')?.dataset.clip;
     const items = [];
     if (id) {
-      set({ pasteLane: lane.id });
       if (!state.selection.includes(id)) select(linkedIds(id), false, id);
       const clips = [...state.selection];
       const { clip } = findClip(id);

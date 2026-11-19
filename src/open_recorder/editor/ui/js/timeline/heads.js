@@ -1,7 +1,7 @@
 // Every lane has the same visibility, sound, lock and ordering controls.
 import { edit } from '../bridge.js';
 import { h, iconButton, menu } from '../dom.js';
-import { set, state } from '../store.js';
+import { state } from '../store.js';
 import { laneHeight } from './geometry.js';
 
 export function renderHeads(container) {
@@ -28,9 +28,6 @@ export function renderHeads(container) {
         showMenu(r.left, r.bottom);
       }));
     row.addEventListener('contextmenu', e => { e.preventDefault(); showMenu(e.clientX, e.clientY); });
-    row.addEventListener('pointerdown', e => {
-      if (e.button === 0 && !state.editing) set({ pasteLane: lane.id });
-    });
     container.append(row);
   });
 }

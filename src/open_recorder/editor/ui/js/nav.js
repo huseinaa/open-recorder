@@ -26,7 +26,7 @@ export function showEditor() {
 }
 
 export function openState(s) {
-  set({ selection: [], focus: null, pasteLane: null, playhead: 0, chat: [] });
+  set({ selection: [], focus: null, playhead: 0, chat: [] });
   loadState(s);
   showEditor();
 }

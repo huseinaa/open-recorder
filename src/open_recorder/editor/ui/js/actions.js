@@ -44,7 +44,7 @@ export function copySelected(cut = false) {
   if (ids.length) return timelineCommand('copy_clips', [ids, cut]);
 }
 
-export function pasteClips(start = state.playhead, lane = state.pasteLane) {
+export function pasteClips(start = state.playhead, lane = null) {
   return timelineCommand('paste_clips', [start, lane], res => {
     if (res.clips.length) select(res.clips);
   });
@@ -100,6 +100,6 @@ export function selectedClip() {
   return focusClip();
 }
 
-export function zoom(factor, anchorTime = null) {
-  set({ pps: clamp(state.pps * factor, 4, 480), zoomAnchor: anchorTime });
+export function zoom(factor) {
+  set({ pps: clamp(state.pps * factor, 4, 480) });
 }

@@ -78,8 +78,10 @@ def test_clipboard_preserves_edits_links_and_track_spacing(server, tmp_path, pro
     assert len(session.paste_clips(20, None)["clips"]) == 2
     session.apply([{"op": "set_lane", "lane": lower, "locked": True}], "Lock lane")
     before = session.project.to_dict()
-    with pytest.raises(OpError, match="locked"):
+    with pytest.raises(OpError, match="No unlocked destination"):
         session.paste_clips(30, None)
+    with pytest.raises(OpError, match="locked"):
+        session.paste_clips(30, top)
     with pytest.raises(OpError, match="locked"):
         session.copy_clips([second.id], cut=True)
     assert session.project.to_dict() == before
@@ -91,6 +93,29 @@ def test_clipboard_preserves_edits_links_and_track_spacing(server, tmp_path, pro
     reopened = Session(tmp_path, server)
     assert reopened.project.linked(reopened.project.find(a.id)[1]) == [a, b]
     assert not reopened.state()["clipboard"]
+
+
+def test_paste_searches_from_the_lowest_lane_and_preserves_group_spacing(server, tmp_path):
+    session = Session(tmp_path, server)
+    session.apply([{"op": "add_lane", "index": i} for i in range(5)], "Add lanes")
+    lanes = [lane.id for lane in session.project.lanes]
+    session.apply([
+        {"op": "add_blur", "lane": lanes[0], "start": 1, "end": 3},
+        {"op": "add_blur", "lane": lanes[2], "start": 4, "end": 5},
+        {"op": "add_blur", "lane": lanes[4], "start": 13, "end": 14},
+    ], "Add clips")
+    first, second = [session.project.lane(lanes[i]).clips[0].id for i in (0, 2)]
+    session.copy_clips([first, second])
+
+    def paste(start):
+        ids = session.paste_clips(start, None)["clips"]
+        return [(lane.id, clip.start) for lane, clip in (session.project.find(cid) for cid in ids)]
+
+    assert paste(10) == [(lanes[1], 10), (lanes[3], 13)]
+    assert paste(20) == [(lanes[2], 20), (lanes[4], 23)]
+    session.copy_clips([first])
+    session.apply([{"op": "set_lane", "lane": lanes[4], "locked": True}], "Lock lowest lane")
+    assert paste(30) == [(lanes[3], 30)]
 
 
 def test_existing_recording_links_require_explicit_restore(server, tmp_path, with_recording):

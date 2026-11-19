@@ -21,7 +21,9 @@ def clips_at(project: Project, t: float) -> list[tuple[Lane, Clip]]:
 
 
 def overlapping(lane: Lane, start: float, end: float, ignore: set[str] = frozenset()) -> list[Clip]:
-    return [c for c in lane.clips if c.id not in ignore and c.start < end - EPS and c.end > start + EPS]
+    # Compare at the saved edit precision so a one-microsecond seam isn't magnified by float error.
+    return [c for c in lane.clips if c.id not in ignore
+            and round(end - c.start, 6) > EPS and round(c.end - start, 6) > EPS]
 
 
 def is_free(lane: Lane, start: float, end: float, ignore: set[str] = frozenset()) -> bool:

@@ -13,6 +13,7 @@ from .. import project as files
 from ..core import History, Project, apply
 from ..core.model import Clip, new_id
 from ..core.ops.util import OpError, get_lane, group, place_in_gaps, r
+from ..core.timeline import is_free
 from ..logs import log
 from ..project import ProjectFiles
 from .server import Server
@@ -46,7 +47,7 @@ class Session:
         self.server = server
         self.lock = threading.RLock()
         self.history = History()
-        self.clipboard: list[tuple[str, int, Clip]] = []
+        self.clipboard: list[tuple[int, Clip]] = []
         self.extra: dict[str, dict] = {}       # media key -> strip / poster, filled in by the jobs
         self.transcript_status = None           # set by the editor: key -> {"state", "progress"}
         self.project = files.load(self.folder)
@@ -142,7 +143,7 @@ class Session:
             for lane, clip in targets:
                 saved = copy.deepcopy(clip)
                 saved.link = self.project.active_link(clip)
-                snapshot.append((lane.id, indices[lane.id] - first, saved))
+                snapshot.append((indices[lane.id] - first, saved))
             if cut:
                 self.apply([{"op": "delete", "clips": clips, "link": False}], "Cut clips")
             self.clipboard = snapshot
@@ -156,20 +157,11 @@ class Session:
             if not math.isfinite(start) or start < 0:
                 raise OpError("Choose a valid time to paste")
             edited = copy.deepcopy(self.project)
-            anchor = edited.lanes.index(get_lane(edited, lane)) if lane else None
-            first = min(c.start for _, _, c in self.clipboard)
-            counts = Counter(c.link for _, _, c in self.clipboard if c.link)
+            first = min(c.start for _, c in self.clipboard)
+            counts = Counter(c.link for _, c in self.clipboard if c.link)
             links = {key: new_id("link") for key, count in counts.items() if count > 1}
-            placements = []
-            for lane_id, offset, saved in self.clipboard:
-                if anchor is None:
-                    if edited.lane(lane_id) is None:
-                        raise OpError("Choose a destination lane for these clips")
-                    target = get_lane(edited, lane_id)
-                elif anchor + offset < len(edited.lanes):
-                    target = edited.lanes[anchor + offset]
-                else:
-                    raise OpError("There aren't enough destination lanes for these clips")
+            copies = []
+            for offset, saved in self.clipboard:
                 if saved.media and saved.media not in edited.media:
                     raise OpError("A copied clip's source is no longer in this project")
                 clip = copy.deepcopy(saved)
@@ -177,7 +169,24 @@ class Session:
                 clip.start = r(start + (clip.start - first))
                 clip.link = links.get(clip.link, "")
                 clip.explicit_link = bool(clip.link)
-                placements.append((target, clip))
+                copies.append((offset, clip))
+
+            lanes = edited.lanes
+            last_anchor = len(lanes) - 1 - max(offset for offset, _ in copies)
+            if lane is not None:
+                anchor = lanes.index(get_lane(edited, lane))
+                if anchor > last_anchor:
+                    raise OpError("There aren't enough destination lanes for these clips")
+            else:
+                # Lanes are stored top first. Search from the bottom while keeping the copied spacing.
+                for anchor in range(last_anchor, -1, -1):
+                    if all(not lanes[anchor + offset].locked
+                           and is_free(lanes[anchor + offset], clip.start, clip.end)
+                           for offset, clip in copies):
+                        break
+                else:
+                    raise OpError("No unlocked destination has enough space at the playhead")
+            placements = [(lanes[anchor + offset], clip) for offset, clip in copies]
             place_in_gaps(placements)
             self.commit(edited, "Paste clips")
             return {"state": self.state(), "clips": [clip.id for _, clip in placements]}
