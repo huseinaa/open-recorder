@@ -117,3 +117,46 @@ def test_recycle_really_moves_a_folder(tmp_path):
     (victim / "a.txt").write_text("x")
     recycle(victim)
     assert not victim.exists()
+
+
+def make_phone_clip(path, seconds=1):
+    """A portrait phone video as phones write it: landscape pixels plus a 90 degree rotation."""
+    land = path.with_name(path.stem + "_land.mp4")
+    subprocess.run([ffmpeg.FFMPEG, "-y", "-v", "error", "-f", "lavfi",
+                    "-i", f"color=c=red:size=320x180:rate=30:duration={seconds}",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(land)], check=True)
+    subprocess.run([ffmpeg.FFMPEG, "-y", "-v", "error", "-display_rotation", "90", "-i", str(land),
+                    "-c", "copy", str(path)], check=True)
+    land.unlink()
+
+
+def test_display_size_turns_and_widens():
+    from open_recorder.media.probe import display_size
+    assert display_size({"width": 1920, "height": 1080, "side_data_list": [{"rotation": -90}]}) == (1080, 1920)
+    assert display_size({"width": 1920, "height": 1080, "tags": {"rotate": "270"}}) == (1080, 1920)
+    assert display_size({"width": 1920, "height": 1080, "side_data_list": [{"rotation": 180}]}) == (1920, 1080)
+    assert display_size({"width": 1440, "height": 1080, "sample_aspect_ratio": "4:3"}) == (1920, 1080)
+
+
+@needs_ffmpeg
+def test_scan_reads_a_phone_video_as_portrait(tmp_path):
+    make_phone_clip(tmp_path / "phone.mp4")
+    p = load(tmp_path)
+    scan(tmp_path, p)
+    m = p.media["phone.mp4"]
+    assert (m.width, m.height) == (180, 320)
+
+
+@needs_ffmpeg
+def test_scan_probes_media_from_an_older_project_again(tmp_path):
+    """A project saved before rotation was read has the phone video as landscape: fixed on open."""
+    make_phone_clip(tmp_path / "phone.mp4")
+    p = load(tmp_path)
+    scan(tmp_path, p)
+    data = p.to_dict()
+    data["media"]["phone.mp4"].update(width=320, height=180)
+    del data["media"]["phone.mp4"]["probed"]
+    from open_recorder.core import Project
+    old = Project.from_dict(data)
+    scan(tmp_path, old)
+    assert (old.media["phone.mp4"].width, old.media["phone.mp4"].height) == (180, 320)

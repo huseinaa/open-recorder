@@ -32,13 +32,45 @@ def _rate(text: str) -> float:
         return 0.0
 
 
+def _rotation(stream: dict) -> int:
+    """The turn a player applies (a phone keeps a portrait video as landscape pixels + a rotation)."""
+    for side in stream.get("side_data_list") or []:
+        if "rotation" in side:
+            try:
+                return int(round(float(side["rotation"]))) % 360
+            except (TypeError, ValueError):
+                pass
+    try:
+        return int(round(float((stream.get("tags") or {}).get("rotate") or 0))) % 360
+    except (TypeError, ValueError):
+        return 0
+
+
+def display_size(stream: dict) -> tuple[int, int]:
+    """The picture's size as it is shown, which is what ffmpeg decodes: non-square pixels widened,
+    then turned by the rotation (ffmpeg rotates on decode, so a 90 degree phone video is portrait)."""
+    w, h = int(stream.get("width") or 0), int(stream.get("height") or 0)
+    num, _, den = str(stream.get("sample_aspect_ratio") or "1:1").partition(":")
+    try:
+        sar = float(num) / float(den)
+    except (TypeError, ValueError, ZeroDivisionError):
+        sar = 1.0
+    if w and sar > 0 and abs(sar - 1) > 1e-3:
+        w = int(round(w * sar / 2)) * 2
+    if _rotation(stream) in (90, 270):
+        w, h = h, w
+    return w, h
+
+
 def probe(path: Path) -> dict:
-    """{kind, duration, width, height, fps, has_video, has_audio, tags}. Empty when unreadable."""
+    """{kind, duration, width, height, fps, has_video, has_audio, tags}. Empty when unreadable.
+    width × height is the size as shown (rotation and pixel shape applied), not as stored."""
     kind = kind_of(path)
     if kind is None:
         return {}
     r = ffmpeg.run([ffmpeg.FFPROBE, "-v", "error", "-show_entries",
-                    "format=duration:format_tags:stream=codec_type,width,height,avg_frame_rate,duration",
+                    "format=duration:format_tags:stream=codec_type,width,height,avg_frame_rate,duration,"
+                    "sample_aspect_ratio:stream_side_data=rotation:stream_tags=rotate",
                     "-of", "json", str(path)], encoding="utf-8", errors="replace")
     try:
         data = json.loads(r.stdout or "{}")
@@ -54,11 +86,12 @@ def probe(path: Path) -> dict:
         duration = float((data.get("format") or {}).get("duration") or (video or audio or {}).get("duration") or 0)
     except ValueError:
         duration = 0.0
+    width, height = display_size(video) if video else (0, 0)
     return {
         "kind": kind,
         "duration": 0.0 if kind == "image" else round(duration, 3),
-        "width": int(video.get("width") or 0) if video else 0,
-        "height": int(video.get("height") or 0) if video else 0,
+        "width": width,
+        "height": height,
         "fps": _rate(video.get("avg_frame_rate")) if video and kind == "video" else 0.0,
         "has_video": video is not None and kind != "audio",
         "has_audio": audio is not None,

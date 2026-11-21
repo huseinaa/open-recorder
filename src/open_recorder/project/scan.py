@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from ..core import Media, Project
+from ..core.model import PROBE_VERSION
 from ..media import MEDIA_EXT, probe
 
 PAIR = re.compile(r"^(screen|camera)_(\d{8}_\d{6})\.mp4$", re.IGNORECASE)
@@ -26,7 +27,7 @@ def to_media(folder: Path, path: Path) -> Media | None:
         return None
     m = Media(key=media_key(folder, path), path=str(path.resolve()), kind=info["kind"], duration=info["duration"],
               width=info["width"], height=info["height"], fps=info["fps"], has_video=info["has_video"],
-              has_audio=info["has_audio"])
+              has_audio=info["has_audio"], probed=PROBE_VERSION)
     pair = PAIR.match(path.name)
     if pair:
         m.role, m.recording = pair.group(1).lower(), pair.group(2)
@@ -60,8 +61,22 @@ def scan(folder: Path, project: Project) -> list[str]:
         gone = (inside and key not in found) or (not inside and not Path(key).exists())
         if gone and key not in used:
             del project.media[key]
+    _reprobe(project)
     _pair_offsets(project)
     return new
+
+
+def _reprobe(project: Project) -> None:
+    """Media saved by an older version may have the stored size of a rotated phone video (landscape
+    pixels for a portrait picture), which squashed it on export. Probe those files once more."""
+    for m in project.media.values():
+        if m.probed >= PROBE_VERSION:
+            continue
+        if m.kind != "audio" and Path(m.path).is_file():
+            info = probe(Path(m.path))
+            if info:
+                m.width, m.height = info["width"], info["height"]
+        m.probed = PROBE_VERSION
 
 
 def add_file(folder: Path, project: Project, path: Path) -> str | None:

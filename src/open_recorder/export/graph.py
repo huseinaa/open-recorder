@@ -37,16 +37,25 @@ def even(v: float) -> int:
     return max(2, int(round(v / 2)) * 2)
 
 
+# Non-square pixels made square first, so the picture's own shape is what the fit below keeps
+# (a no-op for square pixels: scale passes the frame through untouched).
+SQUARE = "scale=trunc(iw*sar/2)*2:ih,setsar=1"
+
+
 def place(clip: Clip, media: Media, cw: int, ch: int) -> Layer:
-    """The clip's box on a cw × ch canvas, and the scale that fills (cover) or fits (contain) it."""
+    """The clip's box on a cw × ch canvas, and the scale that fills (cover) or fits (contain) it.
+    Both keep the decoded picture's own shape, so a stale or wrong size in the project (a rotated
+    phone video probed as landscape) can make the picture a little smaller but never squash it."""
     t = clip.transform
     bx, by = round(t.x * cw), round(t.y * ch)
     bw, bh = even(t.w * cw), even(t.h * ch)
     if t.fit == "cover" or not (media.width and media.height):
-        return Layer(f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh}", bw, bh, bx, by)
+        return Layer(f"{SQUARE},scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh}",
+                     bw, bh, bx, by)
     s = min(bw / media.width, bh / media.height)
     sw, sh = even(media.width * s), even(media.height * s)
-    return Layer(f"scale={sw}:{sh}", sw, sh, bx + (bw - sw) // 2, by + (bh - sh) // 2)
+    return Layer(f"{SQUARE},scale={sw}:{sh}:force_original_aspect_ratio=decrease,format=rgba,"
+                 f"pad={sw}:{sh}:(ow-iw)/2:(oh-ih)/2:color=black@0", sw, sh, bx + (bw - sw) // 2, by + (bh - sh) // 2)
 
 
 def blur_box(clip: Clip, cw: int, ch: int) -> tuple[int, int, int, int]:

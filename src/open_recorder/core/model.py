@@ -18,6 +18,7 @@ MASKS = ("none", "circle", "square")
 FITS = ("contain", "cover")
 MEDIA_KINDS = ("video", "image", "audio")
 IMAGE_SECONDS = 5.0  # how long an image clip is when it is first dropped in
+PROBE_VERSION = 1    # 1: width × height as shown (rotation, pixel shape); older media is probed again
 
 
 def new_id(prefix: str) -> str:
@@ -122,6 +123,7 @@ class Media:
     role: str = ""            # screen or camera for those halves
     offset: float = 0.0       # screen_offset of the pair (screen time = camera time + offset)
     show_in_project: bool | None = None  # None: infer for older projects and prepared edit files
+    probed: int = 0           # the PROBE_VERSION width and height come from
 
     @property
     def aspect(self) -> float:
