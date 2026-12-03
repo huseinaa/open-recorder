@@ -71,21 +71,12 @@ export function recordingOps(id, start) {
   return [{ op: 'add_recording', recording: id, start, gap_only: true }];
 }
 
-export function mediaOps(key, lane, start) {
-  let at = start;
-  return (Array.isArray(key) ? key : [key]).map(media => {
-    const op = { op: 'add_clip', media, lane, start: at, gap_only: true };
-    if (at !== null) at += state.media[media]?.kind === 'image' ? 5 : state.media[media]?.duration || 0;
-    return op;
-  });
-}
-
 export function addRecording(id) {
   return edit(recordingOps(id, null), 'Add take');
 }
 
 export function addMedia(key) {
-  return edit(mediaOps(key, null, null), 'Add clip');
+  return edit([{ op: 'add_clip', media: key, gap_only: true }], 'Add clip');
 }
 
 export async function record() {

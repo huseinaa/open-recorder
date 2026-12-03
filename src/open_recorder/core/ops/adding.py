@@ -5,11 +5,11 @@ from __future__ import annotations
 import copy
 
 from .. import layout
-from ..model import FITS, IMAGE_SECONDS, Clip, Project, new_id
+from ..model import FITS, IMAGE_SECONDS, Clip, Media, Project, new_id
 from ..timeline import is_free, lane_end
 from .lanes import make_lane
 from .registry import OpError, op
-from .util import get, get_lane, insert as insert_clip, place_in_gaps, r, splice_time
+from .util import MIN_CLIP, get, get_lane, insert as insert_clip, place_in_gaps, r, splice_time
 
 
 def _media(p: Project, key: str):
@@ -27,6 +27,12 @@ def _free_lane(p: Project, kind: str, start: float, end: float):
     return make_lane(p, kind)
 
 
+def _file_clip(p: Project, m: Media, start: float, src_in: float, src_out: float) -> Clip:
+    return Clip(id=new_id("clip"), media=m.key, start=r(max(0.0, start)), src_in=r(src_in), src_out=r(src_out),
+                video=m.has_video, audio=m.has_audio, role="face" if m.role == "camera" else m.role,
+                transform=layout.for_media(p.sequence, m))
+
+
 @op("add_clip")
 def add_clip(p: Project, media: str, lane: str | None = None, start: float | None = None,
              src_in: float = 0.0, src_out: float | None = None, x: float | None = None, y: float | None = None,
@@ -40,7 +46,7 @@ def add_clip(p: Project, media: str, lane: str | None = None, start: float | Non
     if src_out is None:
         src_out = src_in + (IMAGE_SECONDS if m.kind == "image" else max(0.0, m.duration - src_in))
     src_out = float(src_out) if m.kind == "image" else min(float(src_out), m.duration or float(src_out))
-    if src_out - src_in < 0.05:
+    if src_out - src_in < MIN_CLIP:
         raise OpError("the clip would be empty")
     kind = "audio" if m.kind == "audio" else "video"
     if lane:
@@ -51,10 +57,7 @@ def add_clip(p: Project, media: str, lane: str | None = None, start: float | Non
             else next((ln for ln in p.lanes if not ln.locked), None) or make_lane(p, kind)
     if at is None:
         at = lane_end(target)
-    clip = Clip(id=new_id("clip"), media=m.key, start=r(max(0.0, at)), src_in=r(src_in), src_out=r(src_out),
-                video=m.has_video, audio=m.has_audio,
-                role="face" if m.role == "camera" else m.role,
-                transform=layout.for_media(p.sequence, m))
+    clip = _file_clip(p, m, at, src_in, src_out)
     if target.locked:
         raise OpError("This lane is locked")
     t = clip.transform
@@ -72,6 +75,35 @@ def add_clip(p: Project, media: str, lane: str | None = None, start: float | Non
             splice_time(p, clip.start, clip.start, clip.duration)
         insert_clip(target, clip)
     return f"added {m.key} on {target.id} at {clip.start:.2f}s ({clip.id})"
+
+
+@op("add_media_batch")
+def add_media_batch(p: Project, media: list[str], lane: str | None = None, start: float | None = None,
+                    fallback: bool = False):
+    """Place source files end to end on one lane, optionally using a new top lane for a blocked drop."""
+    if not media:
+        return
+    at = p.duration if start is None else r(max(0.0, start))
+    clips = []
+    for key in media:
+        m = _media(p, key)
+        duration = IMAGE_SECONDS if m.kind == "image" else m.duration
+        if duration < MIN_CLIP:
+            raise OpError(f"{key}: the clip would be empty")
+        clip = _file_clip(p, m, at, 0.0, duration)
+        clips.append(clip)
+        at = clip.end
+
+    if lane:
+        target = p.lane(lane) if fallback else get_lane(p, lane)
+        if fallback and (target is None or target.locked or not is_free(target, clips[0].start, at)):
+            target = make_lane(p, "video", index=0)
+    else:
+        target = next((ln for ln in p.lanes if not ln.locked and not ln.hidden), None) if start is None else None
+        if target is None:
+            target = make_lane(p, "video", index=len(p.lanes))
+    place_in_gaps([(target, clip) for clip in clips])
+    return f"added {len(clips)} clip(s) on {target.id}"
 
 
 def _role_lane(p: Project, role: str):

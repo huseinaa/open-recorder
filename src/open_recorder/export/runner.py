@@ -1,6 +1,7 @@
 """Run an export: draw the masks, write the graph file, run ffmpeg, report progress, allow cancel."""
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import threading
@@ -73,7 +74,9 @@ class ExportJob:
         import shutil
         p, fps = self.project, self.project.sequence.fps
         parts = slices(p)
-        total = sum(b - a for a, b in parts) or 1
+        total = sum(b - a for a, b in parts)
+        if not total:
+            return False, "There is nothing on the timeline to export"
         tmp = Path(tempfile.mkdtemp(prefix="export-", dir=self.work_dir))
         log.info(f"EXPORT {self.out.name}  {p.duration:.1f}s  encoder {encoder}  sliced: {len(parts)} slices")
         try:
@@ -87,41 +90,29 @@ class ExportJob:
                 if error:
                     return False, error
             done, files = 0, []
-            w, h = p.sequence.size
             for i, (a, b) in enumerate(parts):
                 out = tmp / f"slice_{i:04d}.mp4"
-                n, secs = b - a, (b - a) / fps
+                n = b - a
                 sub = sub_project(p, a, b)
-                plan = None
-                if any(lane.clips for lane in sub.lanes):
-                    try:
-                        plan = build(sub, out, video_args, self.work_dir / "masks", ffmpeg_exe=ffmpeg.FFMPEG,
-                                     audio=False, frames=n)
-                        # the canvas and the cut are the slice's length, whatever the clips in it
-                        plan.args[plan.args.index("-t") + 1] = f"{secs:.3f}"
-                        plan.graph = plan.graph.replace(f":d={sub.duration:.3f}", f":d={secs + 1:.3f}", 1)
-                        plan.duration = secs
-                    except ValueError:
-                        plan = None
-                if plan is None:  # a gap in the timeline: black
-                    plan = Plan(args=[ffmpeg.FFMPEG, "-hide_banner", "-y", "-nostdin", "-f", "lavfi", "-i",
-                                      f"color=c=black:s={w}x{h}:r={fps}", "-vf", "format=yuv420p", *video_args,
-                                      "-frames:v", str(n), "-an", "-progress", "pipe:1", "-nostats", str(out)],
-                                graph="", duration=secs)
+                plan = build(sub, out, video_args, self.work_dir / "masks", ffmpeg_exe=ffmpeg.FFMPEG,
+                             audio=False, frames=n)
                 error = self._run_plan(plan, 0.1 + 0.85 * done / total, 0.85 * n / total)
                 if error:
                     return False, error
-                files.append(out)
+                # Use frame boundaries for concat timestamps. MP4 durations are rounded per file.
+                micros = round(b * 1_000_000 / fps) - round(a * 1_000_000 / fps)
+                path = out.resolve().as_posix().replace("'", r"'\''")
+                files.append(f"file '{path}'\nduration {micros / 1_000_000:.6f}\n")
                 done += n
             listing = tmp / "slices.txt"
-            listing.write_text("".join(f"file '{f.as_posix()}'\n" for f in files), encoding="utf-8")
+            listing.write_text("".join(files), encoding="utf-8")
             args = [ffmpeg.FFMPEG, "-hide_banner", "-y", "-nostdin", "-f", "concat", "-safe", "0", "-i", str(listing)]
             if has_sound:
                 args += ["-i", str(sound)]
             else:
                 args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
             args += ["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                     "-t", f"{total / fps:.3f}", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats",
+                     "-t", f"{total / fps:.6f}", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats",
                      str(self.out)]
             error = self._run_plan(Plan(args=args, graph="", duration=total / fps), 0.95, 0.05)
             if error:
@@ -140,8 +131,10 @@ class ExportJob:
             mask_files.make(spec, self.work_dir / "masks")
         graph_file, args = None, plan.args
         if GRAPH_TOKEN in args:
-            graph_file = Path(tempfile.mkstemp(suffix=".txt", prefix="graph-", dir=self.work_dir)[1])
-            graph_file.write_text(plan.graph, encoding="utf-8")
+            fd, name = tempfile.mkstemp(suffix=".txt", prefix="graph-", dir=self.work_dir)
+            graph_file = Path(name)
+            with os.fdopen(fd, "w", encoding="utf-8") as file:
+                file.write(plan.graph)
             args = [str(graph_file) if a == GRAPH_TOKEN else a for a in args]
         self._errors.clear()
         self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,

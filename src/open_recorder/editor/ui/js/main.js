@@ -43,14 +43,9 @@ function wireEvents() {
     set({ transcripts: { ...state.transcripts, [p.key]: p } });
     if (p.state === 'failed') toast(`Transcription failed: ${p.message}`, 'error');
   });
-  on('files-dropped', async p => {
+  on('files-dropped', p => {
     if (state.screen !== 'editor') return toast('Open a project first, then drop files into it.');
-    try {
-      const res = await call('add_paths', p.paths);
-      loadState(res.state);
-      if (!res.keys.length) return toast('Those files are not video, image or sound files.', 'error');
-      window.dispatchEvent(new CustomEvent('or-files-added', { detail: { keys: res.keys, x: p.x, y: p.y } }));
-    } catch (e) { /* toast shown */ }
+    window.dispatchEvent(new CustomEvent('or-files-dropped', { detail: p }));
   });
 }
 

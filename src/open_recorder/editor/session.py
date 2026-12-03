@@ -12,10 +12,11 @@ from pathlib import Path
 from .. import project as files
 from ..core import History, Project, apply
 from ..core.model import Clip, new_id
-from ..core.ops.util import OpError, get_lane, group, place_in_gaps, r
+from ..core.ops.util import MIN_CLIP, OpError, get_lane, group, place_in_gaps, r
 from ..core.timeline import is_free
 from ..logs import log
 from ..project import ProjectFiles
+from ..project.scan import to_media
 from .server import Server
 
 
@@ -84,6 +85,33 @@ class Session:
             files.save(self.folder, self.project)
             self.allow()
             return keys
+
+    def drop_paths(self, paths: list[str], start: float | None, lane: str | None) -> dict:
+        """Import Explorer files and place all usable sources in one undoable timeline edit."""
+        with self.lock:
+            imported = Project.from_dict(self.project.to_dict())
+            sources = {m.path.casefold(): m for m in imported.media.values()}
+            keys, skipped, seen = [], [], set()
+            for name in paths:
+                path = Path(name).resolve()
+                source = str(path).casefold()
+                if source in seen:
+                    continue
+                seen.add(source)
+                m = (sources.get(source) or to_media(self.folder, path)) if path.is_file() else None
+                if (m is None or not (m.has_video or m.has_audio) or
+                        (m.kind != "image" and (not math.isfinite(m.duration) or m.duration < MIN_CLIP))):
+                    skipped.append(path.name)
+                    continue
+                m.show_in_project = True
+                imported.media[m.key] = m
+                keys.append(m.key)
+            if keys:
+                edited, _ = apply(imported, [{"op": "add_media_batch", "media": keys,
+                                              "start": start, "lane": lane, "fallback": True}])
+                self.commit(edited, "Drop files")
+                self.allow()
+            return {"keys": keys, "skipped": skipped}
 
     def delete_media(self, keys: list[str]) -> dict:
         """Files in the project folder go to the Recycle Bin; files linked from elsewhere are only

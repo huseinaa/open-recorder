@@ -126,6 +126,10 @@ class Api:
         return self._ctl.add_paths(paths)
 
     @safe
+    def drop_paths(self, folder, paths, start=None, lane=None):
+        return self._ctl.drop_paths(folder, paths, start, lane)
+
+    @safe
     def rescan(self):
         return self._ctl.rescan()
 

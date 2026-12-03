@@ -1,8 +1,8 @@
 // Timeline gestures preview the real edit engine and commit once on release.
-import { copySelected, mediaOps, pasteClips, pause, recordingOps, seek, select } from '../actions.js';
-import { edit, quiet } from '../bridge.js';
+import { copySelected, pasteClips, pause, seek, select } from '../actions.js';
+import { call, edit, quiet } from '../bridge.js';
 import { h, menu, toast } from '../dom.js';
-import { activeLink, clipEnd, findClip, linkedIds, set, state, subscribe } from '../store.js';
+import { activeLink, clipEnd, findClip, linkedIds, loadState, set, state, subscribe } from '../store.js';
 import { onBinDrag } from '../bindrag.js';
 import { LANE_H, laneTops, snap, tAt, xAt } from './geometry.js';
 
@@ -319,9 +319,13 @@ export function attach({ scroll, content, lanes, ruler, playheadHead }) {
   // ---------- drops from the Project panel (anywhere on the timeline, see bindrag.js) ----------
   const inside = (x, y) => {
     const r = scroll.getBoundingClientRect();
-    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    return x >= r.left && x < r.left + scroll.clientWidth && y >= r.top && y < r.top + scroll.clientHeight;
   };
-  let dropCandidate = null, checkingDrop = false, newDropLane = null;
+  const dropTime = x => {
+    const time = tAt(x);
+    return snap([time], new Set())?.at ?? time;
+  };
+  let dropCandidate = null, checkingDrop = false;
   const checkDrop = async () => {
     if (checkingDrop || !dropCandidate) return;
     const candidate = dropCandidate;
@@ -336,63 +340,52 @@ export function attach({ scroll, content, lanes, ruler, playheadHead }) {
   };
   const offBinDrag = onBinDrag(({ phase, payload, x, y }) => {
     lanes.querySelectorAll('.lane').forEach(r => r.classList.remove('drop-target'));
-    if (state.editing) return;
-    const over = inside(x, y) && y >= ruler.getBoundingClientRect().bottom;
+    const over = !state.editing && inside(x, y) && y >= ruler.getBoundingClientRect().bottom;
     scroll.classList.toggle('drop-zone', phase === 'move' && over);
     if (phase !== 'move' || !over) {
       if (dropCandidate) set({ timelineError: null });
       dropCandidate = null;
     }
-    if (!over) {
-      newDropLane = null;
-      return;
-    }
+    if (!over) return;
     const p = point({ clientX: x, clientY: y });
-    const ops = dropOps(payload, p);
+    const target = laneAt(p.y)?.lane.id;
+    const ops = [{ op: 'add_media_batch', media: payload.media, lane: target, start: dropTime(p.x) }];
     if (phase === 'move') {
-      const l = laneAt(p.y);
-      if (l) lanes.querySelector(`.lane[data-lane="${l.lane.id}"]`)?.classList.add('drop-target');
+      if (target) lanes.querySelector(`.lane[data-lane="${target}"]`)?.classList.add('drop-target');
       const key = JSON.stringify(ops);
       if (key !== dropCandidate?.key) {
         dropCandidate = { key, ops };
         checkDrop();
       }
     } else if (phase === 'drop') {
-      newDropLane = null;
-      edit(ops, payload.recording ? 'Add take' : 'Add media');
+      edit(ops, payload.media.length > 1 ? 'Add media' : 'Add clip');
     }
   });
 
-  // files dropped from Explorer land here too when they fall on the timeline
+  let mounted = true, pendingFiles = Promise.resolve();
   const onFiles = ev => {
-    const { keys, x, y } = ev.detail;
-    const r = lanes.getBoundingClientRect();
-    if (x < r.left || x > r.right || y < r.top || y > r.bottom) return;
-    const p = point({ clientX: x, clientY: y });
-    if (!state.editing && y >= ruler.getBoundingClientRect().bottom) {
-      const ops = dropOps({ media: keys }, p);
-      newDropLane = null;
-      edit(ops, 'Add media');
-    }
+    const { paths, x, y } = ev.detail;
+    const folder = state.folder;
+    const p = Number.isFinite(x) && Number.isFinite(y) && inside(x, y) ? point({ clientX: x, clientY: y }) : null;
+    const start = p ? dropTime(p.x) : null;
+    const lane = p && y >= ruler.getBoundingClientRect().bottom ? laneAt(p.y)?.lane.id : null;
+    pendingFiles = pendingFiles.then(async () => {
+      if (!mounted || state.folder !== folder) return;
+      try {
+        const res = await call('drop_paths', folder, paths, start, lane ?? null);
+        if (!mounted || state.folder !== folder) return;
+        loadState(res.state);
+        if (res.skipped.length) toast(`Could not add ${res.skipped.join(', ')}.`, 'error');
+      } catch (e) { /* toast shown */ }
+    });
   };
-  window.addEventListener('or-files-added', onFiles);
-
-  function dropOps(item, p) {
-    let t = Math.max(0, tAt(p.x));
-    const s = snap([t], new Set());
-    if (s) t = s.at;
-    const over = laneAt(p.y);
-    if (item.recording) return recordingOps(item.recording, t);
-    if (over) return mediaOps(item.media, over.lane.id, t);
-    newDropLane ||= `lane_${crypto.randomUUID()}`;
-    return [{ op: 'add_lane', index: state.project.lanes.length, lane_id: newDropLane },
-      ...mediaOps(item.media, newDropLane, t)];
-  }
+  window.addEventListener('or-files-dropped', onFiles);
 
   return () => {
     cancelGesture?.();
     dropCandidate = null;
-    window.removeEventListener('or-files-added', onFiles);
+    mounted = false;
+    window.removeEventListener('or-files-dropped', onFiles);
     offBinDrag();
   };
 }

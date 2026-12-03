@@ -37,6 +37,11 @@ def even(v: float) -> int:
     return max(2, int(round(v / 2)) * 2)
 
 
+def frame_at(seconds: float, fps: int) -> int:
+    """Round to the nearest frame, using the saved edit precision and rounding ties forward."""
+    return (round(seconds * 1_000_000) * fps + 500_000) // 1_000_000
+
+
 # Non-square pixels made square first, so the picture's own shape is what the fit below keeps
 # (a no-op for square pixels: scale passes the frame through untouched).
 SQUARE = "scale=trunc(iw*sar/2)*2:ih,setsar=1"
@@ -71,16 +76,18 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
           ffmpeg_exe: str = "ffmpeg", audio_bitrate: str = "192k", video: bool = True, audio: bool = True,
           frames: int | None = None, audio_args: list[str] | None = None) -> Plan:
     """video=False: the sound only (no canvas, no picture inputs). audio=False: the picture only.
-    frames: stop after exactly this many frames (a slice of a sliced export)."""
+    frames: build a picture slice of exactly this many frames. Its clips are active for the entire
+    slice, even when the source trim provides slightly less footage than its assigned frames."""
     cw, ch = project.sequence.size
     fps = project.sequence.fps
-    total = project.duration
+    total = project.duration if frames is None else frames / fps
     if total <= 0:
         raise ValueError("there is nothing on the timeline to export")
     want_video, want_audio = video, audio
+    frame_count = frames if frames is not None else max(1, frame_at(total, fps))
 
     inputs: list[list[str]] = []
-    chains = [f"color=c=black:s={cw}x{ch}:r={fps}:d={total:.3f},format=yuv420p[base]"]
+    chains = [f"color=c=black:s={cw}x{ch}:r={fps},trim=end_frame={frame_count},format=yuv420p[base]"]
     sounds: list[str] = []
     masks: list[MaskSpec] = []
     base, n = "base", 0
@@ -91,12 +98,14 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
 
     for lane in reversed(project.lanes):  # bottom lane first: the top lane is drawn last
         for clip in sorted(lane.clips, key=lambda c: c.start):
-            dur, s, e = clip.duration, clip.start, clip.end
+            dur, s = clip.duration, clip.start
             if dur <= 0:
                 continue
-            when = f"enable='between(t,{s:.3f},{e:.3f})'"
+            first = frame_at(s, fps)
+            end = frame_count if frames is not None else frame_at(clip.end, fps)
+            when = f"enable='between(n,{first},{end - 1})'"
             if clip.effect == "blur":
-                if lane.hidden or not want_video:
+                if lane.hidden or not want_video or end <= first:
                     continue
                 x, y, w, h = blur_box(clip, cw, ch)
                 chains.append(f"[{base}]split=2[k{n}a][k{n}b];"
@@ -107,7 +116,7 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
             m = project.media.get(clip.media)
             if m is None:
                 continue
-            video = want_video and clip.video and m.has_video and not lane.hidden
+            video = want_video and clip.video and m.has_video and not lane.hidden and end > first
             sound = want_audio and clip.audio and m.has_audio and not lane.muted
             if not (video or sound):
                 continue
@@ -123,12 +132,14 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
                     spec = MaskSpec(t.mask, layer.w, layer.h, round(t.radius, 3))
                     if spec not in masks:
                         masks.append(spec)
-                    midx = add_input(["-loop", "1", "-t", f"{dur:.3f}", "-i", str(masks_dir / spec.name)])
+                    midx = add_input(["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.3f}",
+                                      "-i", str(masks_dir / spec.name)])
                     v += f"[c{n}];[{midx}:v]format=gray[m{n}];[c{n}][m{n}]alphamerge"
                 if t.opacity < 0.999:
                     v += f",colorchannelmixer=aa={t.opacity:.3f}"
-                chains.append(f"{v},setpts=PTS+{s:.3f}/TB[v{n}]")
-                chains.append(f"[{base}][v{n}]overlay=x={layer.x}:y={layer.y}:eof_action=pass:{when}[b{n}]")
+                chains.append(f"{v},settb=1/{fps},setpts=PTS+{first}[v{n}]")
+                # Hold the last decoded picture until the end of the assigned frame interval.
+                chains.append(f"[{base}][v{n}]overlay=x={layer.x}:y={layer.y}:eof_action=repeat:{when}[b{n}]")
                 base = f"b{n}"
             if sound:
                 delay = int(round(s * 1000))
@@ -158,13 +169,14 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
     args += ["-filter_complex_script", GRAPH_TOKEN]
     if want_video:
         args += ["-map", "[vout]", *video_args]
-        if frames:
+        if frames is not None:
             args += ["-frames:v", str(frames)]
     if want_audio:
         args += ["-map", "[aout]", *(audio_args or ["-c:a", "aac", "-b:a", audio_bitrate])]
     else:
         args += ["-an"]
-    args += ["-t", f"{total:.3f}"]
+    if frames is None:
+        args += ["-t", f"{total:.3f}"]
     if str(out).lower().endswith(".mp4"):
         args += ["-movflags", "+faststart"]
     args += ["-progress", "pipe:1", "-nostats", str(out)]
@@ -175,29 +187,29 @@ def slices(project: Project) -> list[tuple[int, int]]:
     """The timeline cut at every clip's start and end, in frames: inside one slice the same clips
     are on screen the whole time. A long timeline is exported slice by slice (see runner.py)."""
     fps = project.sequence.fps
-    marks = {0, round(project.duration * fps)}
+    end = max(1, frame_at(project.duration, fps)) if project.duration > 0 else 0
+    marks = {0, end}
     for _, c in project.clips():
         if c.duration > 0:
-            marks |= {round(c.start * fps), round(c.end * fps)}
-    marks = sorted(m for m in marks if 0 <= m <= round(project.duration * fps))
+            marks |= {frame_at(c.start, fps), frame_at(c.end, fps)}
+    marks = sorted(m for m in marks if 0 <= m <= end)
     return [(a, b) for a, b in zip(marks, marks[1:]) if b > a]
 
 
 def sub_project(project: Project, a: int, b: int) -> Project:
-    """Frames a..b of the timeline as a project of its own, starting at 0."""
+    """The active clips in a slice from slices(), with source trims kept inside the original clips."""
     import copy
     fps = project.sequence.fps
-    t0, t1 = a / fps, b / fps
     sub = copy.deepcopy(project)
     for lane in sub.lanes:
         kept = []
         for c in lane.clips:
-            s, e = max(c.start, t0), min(c.end, t1)
-            if e - s < 0.5 / fps:
+            start, end = max(a, frame_at(c.start, fps)), min(b, frame_at(c.end, fps))
+            if end <= start:
                 continue
-            c.src_in += s - c.start
-            c.src_out = c.src_in + (e - s)
-            c.start = s - t0
+            c.src_in += max(0.0, start / fps - c.start)
+            c.src_out = min(c.src_out, c.src_in + (end - start) / fps)
+            c.start = (start - a) / fps
             kept.append(c)
         lane.clips = kept
     return sub

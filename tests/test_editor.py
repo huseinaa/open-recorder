@@ -7,10 +7,12 @@ import urllib.error
 import urllib.request
 
 import pytest
+from PIL import Image
 
 from open_recorder import ffmpeg
 from open_recorder.config import Settings
 from open_recorder.core import OpError
+from open_recorder.core.model import IMAGE_SECONDS
 from open_recorder.editor.api import safe
 from open_recorder.editor.controller import Controller
 from open_recorder.editor.recorder_link import RecorderLink
@@ -38,6 +40,52 @@ def get(url, headers=None):
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers), b""
+
+
+@needs_ffmpeg
+def test_explorer_drop_places_a_mixed_batch_and_keeps_sources_after_undo(server, tmp_path):
+    folder = tmp_path / "project"
+    folder.mkdir()
+    session = Session(folder, server)
+    image = tmp_path / "still.png"
+    Image.new("RGB", (40, 24), "blue").save(image)
+    video = tmp_path / "video.mp4"
+    result = ffmpeg.run([ffmpeg.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=red:s=40x24:r=24:d=0.5",
+                         "-c:v", "libx264", str(video)])
+    assert result.returncode == 0, result.stderr
+    unsupported = tmp_path / "notes.txt"
+    unsupported.touch()
+
+    result = session.drop_paths([str(p) for p in (video, unsupported, image, video)], 1.25, None)
+    keys = [str(video), str(image)]
+    assert result == {"keys": keys, "skipped": ["notes.txt"]}
+    original_lane = session.project.lanes[0]
+    first, second = original_lane.clips
+    assert [first.media, second.media] == keys
+    assert (first.start, first.end, second.start, second.duration) == (1.25, 1.75, 1.75, IMAGE_SECONDS)
+
+    session.drop_paths([str(image)], 1.25, original_lane.id)
+    assert session.project.lanes[0].clips[0].start == 1.25
+    assert session.project.lanes[1] == original_lane
+    assert len(session.project.media) == 2
+    assert session.undo() == "Drop files"
+    assert session.project.lanes == [original_lane]
+
+    session.apply([{"op": "set_lane", "lane": original_lane.id, "locked": True}], "Lock lane")
+    session.drop_paths([str(image)], 0, original_lane.id)
+    assert session.project.lanes[0].clips[0].start == 0
+    assert session.project.lanes[1].locked
+    assert session.undo() == "Drop files"
+    assert session.undo() == "Lock lane"
+    old_end = session.project.duration
+    session.drop_paths([str(video), str(image)], None, None)
+    assert session.project.lanes[0].clips[-2].start == old_end
+    assert session.undo() == "Drop files"
+    assert session.undo() == "Drop files"
+    assert not list(session.project.clips())
+    assert set(session.project.media) == set(keys)
+    assert session.redo() == "Drop files"
+    assert Session(folder, server).project.lanes == [original_lane]
 
 
 def test_clipboard_preserves_edits_links_and_track_spacing(server, tmp_path, project):

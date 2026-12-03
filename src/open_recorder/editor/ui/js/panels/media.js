@@ -1,5 +1,4 @@
-// The Project panel: one entry per original source file. Drag one onto the timeline,
-// or double-click it to add it at the end.
+// The Project panel: one entry per original source file, with selection kept by source path.
 import { addMedia, addRecording } from '../actions.js';
 import { call, quiet } from '../bridge.js';
 import { duration, h, iconButton, menu, modal, toast } from '../dom.js';
@@ -8,18 +7,136 @@ import { icon } from '../icons.js';
 import { loadState, state, subscribe } from '../store.js';
 
 export function mount(el) {
-  const body = h('div', { class: 'panel-body' });
+  const body = h('div', { class: 'panel-body project-bin' });
   el.replaceChildren(
     h('div', { class: 'panel-head' }, h('h3', {}, 'Project'),
       iconButton('plus', 'Import files', importFiles),
       iconButton('refresh', 'Look for new files in the folder', rescan),
       iconButton('folderOpen', 'Show the project folder', () => call('open_path', state.folder))),
     body);
-  const render = () => body.replaceChildren(list());
+  let files = [], rows = [], selected = new Set(), anchor = null;
+  let stopDrag = null, stopMarquee = null;
+  const paintSelection = () => {
+    rows.forEach((row, i) => row.classList.toggle('selected', selected.has(sourcePath(files[i]))));
+  };
+  const selectOnly = key => {
+    selected = new Set([key]);
+    anchor = key;
+    paintSelection();
+  };
+  const press = (e, m) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    const key = sourcePath(m);
+    const toggle = e.ctrlKey || e.metaKey;
+    if (e.shiftKey) {
+      const current = files.indexOf(m);
+      const previous = files.findIndex(file => sourcePath(file) === anchor);
+      const from = previous < 0 ? current : previous;
+      if (!toggle) selected.clear();
+      files.slice(Math.min(from, current), Math.max(from, current) + 1)
+        .forEach(file => selected.add(sourcePath(file)));
+      if (previous < 0) anchor = key;
+      paintSelection();
+    } else if (toggle) {
+      if (selected.has(key)) selected.delete(key);
+      else selected.add(key);
+      anchor = key;
+      paintSelection();
+    } else {
+      if (!selected.has(key)) selectOnly(key);
+      const media = files.filter(file => selected.has(sourcePath(file))).map(file => file.key);
+      stopDrag = startBinDrag(e, { media }, media.length === 1 ? m.name : `${media.length} files`, () => selectOnly(key));
+    }
+  };
+  const render = () => {
+    files = projectFiles();
+    const keys = new Set(files.map(sourcePath));
+    selected = new Set([...selected].filter(key => keys.has(key)));
+    if (!keys.has(anchor)) anchor = null;
+    rows = files.map(m => fileItem(m, press));
+    const wrap = h('div', { class: 'bin' }, ...rows);
+    if (!files.length) wrap.append(h('div', { class: 'bin-empty', html:
+      'Import video, image or sound files, or press <b>Record</b>.' }));
+    body.replaceChildren(wrap);
+    paintSelection();
+  };
+  body.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !e.isPrimary || e.target.closest('.bin-item')) return;
+    const initial = new Set(selected);
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+    stopMarquee = startMarquee(e, body, (rect, cancelled) => {
+      if (cancelled) selected = initial;
+      else {
+        selected = new Set(additive ? initial : []);
+        if (rect) rows.forEach((row, i) => {
+          const r = row.getBoundingClientRect();
+          if (r.left < rect.right && r.right > rect.left && r.top < rect.bottom && r.bottom > rect.top) {
+            selected.add(sourcePath(files[i]));
+          }
+        });
+      }
+      paintSelection();
+    }, cancelled => {
+      if (!cancelled) anchor = files.map(sourcePath).find(key => selected.has(key)) ?? null;
+    });
+  });
   render();
-  return subscribe(keys => {
+  const off = subscribe(keys => {
     if (keys.has('media') || keys.has('transcripts') || keys.has('fresh') || keys.has('ai')) render();
   });
+  return () => { stopDrag?.(); stopMarquee?.(); off(); };
+}
+
+function startMarquee(e, body, update, done) {
+  const x = e.clientX, y = e.clientY;
+  let box = null;
+  const move = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    if (!box && Math.hypot(ev.clientX - x, ev.clientY - y) < 5) return;
+    if (!box) {
+      box = h('div', { class: 'bin-marquee' });
+      document.body.append(box);
+    }
+    const bounds = body.getBoundingClientRect();
+    const endX = Math.min(Math.max(ev.clientX, bounds.left), bounds.right);
+    const endY = Math.min(Math.max(ev.clientY, bounds.top), bounds.bottom);
+    const rect = { left: Math.min(x, endX), top: Math.min(y, endY),
+      right: Math.max(x, endX), bottom: Math.max(y, endY) };
+    Object.assign(box.style, { left: `${rect.left}px`, top: `${rect.top}px`,
+      width: `${rect.right - rect.left}px`, height: `${rect.bottom - rect.top}px` });
+    update(rect, false);
+  };
+  let finished = false;
+  const finish = cancelled => {
+    if (finished) return;
+    finished = true;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', pointerCancel);
+    window.removeEventListener('keydown', escape, true);
+    window.removeEventListener('blur', cancel);
+    if (cancelled || !box) update(null, cancelled);
+    box?.remove();
+    done(cancelled);
+  };
+  const cancel = () => finish(true);
+  const pointerCancel = ev => { if (ev.pointerId === e.pointerId) cancel(); };
+  const up = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    move(ev);
+    finish(false);
+  };
+  const escape = ev => {
+    if (ev.key !== 'Escape') return;
+    ev.stopPropagation();
+    cancel();
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', pointerCancel);
+  window.addEventListener('keydown', escape, true);
+  window.addEventListener('blur', cancel);
+  return cancel;
 }
 
 async function importFiles() {
@@ -41,21 +158,14 @@ function sourcePath(m) {
   return m.source_path || m.path.replaceAll('\\', '/').toLowerCase();
 }
 
-function list() {
+function projectFiles() {
   const sources = new Map();
   for (const m of Object.values(state.media)) {
     if (m.show_in_project === false) continue;
     const path = sourcePath(m);
     if (!sources.has(path)) sources.set(path, m);
   }
-  const files = [...sources.values()].sort((a, b) => a.name.localeCompare(b.name));
-  const wrap = h('div', { class: 'bin' });
-  if (!files.length) {
-    wrap.append(h('div', { class: 'bin-empty', html:
-      'Import video, image or sound files, or press <b>Record</b>.' }));
-  }
-  for (const m of files) wrap.append(fileItem(m));
-  return wrap;
+  return [...sources.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function transcriptPill(key) {
@@ -113,13 +223,13 @@ function confirmDelete(items, name) {
   });
 }
 
-function fileItem(m) {
+function fileItem(m, press) {
   const kindLabel = { video: 'Video', image: 'Image', audio: 'Sound' }[m.kind] || m.kind;
   const item = h('div', { class: `bin-item ${state.fresh === m.recording ? 'fresh' : ''}`, title: m.path },
     thumb(m, m.kind === 'image' ? 0 : m.duration),
     h('div', { class: 'info' }, h('b', {}, m.name), h('div', { class: 'row' }, h('span', { class: 'pill' }, kindLabel),
       m.voice ? transcriptPill(m.key) : null)));
-  item.addEventListener('pointerdown', e => startBinDrag(e, { media: m.key }, m.name));
+  item.addEventListener('pointerdown', e => press(e, m));
   item.addEventListener('dblclick', () => addMedia(m.key));
   item.addEventListener('contextmenu', e => {
     e.preventDefault();

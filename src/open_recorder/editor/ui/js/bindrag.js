@@ -14,13 +14,15 @@ export function onBinDrag(fn) {
 }
 
 /** Call from a pointerdown on a Project panel item. */
-export function startBinDrag(e, payload, label) {
+export function startBinDrag(e, payload, label, click) {
   if (e.button !== 0) return;
   const x0 = e.clientX, y0 = e.clientY;
   let ghost = null;
+  let finished = false;
   const emit = (phase, x, y) => listeners.forEach(fn => fn({ phase, payload, x, y }));
 
   const move = ev => {
+    if (ev.pointerId !== e.pointerId) return;
     if (!ghost) {
       if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < START_PX) return;
       ghost = h('div', { class: 'drag-ghost' }, label);
@@ -31,17 +33,24 @@ export function startBinDrag(e, payload, label) {
     emit('move', ev.clientX, ev.clientY);
   };
   const finish = (phase, x, y) => {
+    if (finished) return;
+    finished = true;
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
-    window.removeEventListener('pointercancel', cancel);
+    window.removeEventListener('pointercancel', pointerCancel);
+    window.removeEventListener('blur', cancel);
     window.removeEventListener('keydown', escape, true);
-    if (!ghost) return;
+    if (!ghost) {
+      if (phase === 'drop') click?.();
+      return;
+    }
     ghost.remove();
     document.body.classList.remove('bin-dragging');
     emit(phase, x, y);
   };
-  const up = ev => finish('drop', ev.clientX, ev.clientY);
+  const up = ev => { if (ev.pointerId === e.pointerId) finish('drop', ev.clientX, ev.clientY); };
   const cancel = () => finish('cancel', -1, -1);
+  const pointerCancel = ev => { if (ev.pointerId === e.pointerId) cancel(); };
   const escape = ev => {
     if (ev.key !== 'Escape' || !ghost) return;
     ev.stopPropagation();
@@ -49,6 +58,8 @@ export function startBinDrag(e, payload, label) {
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
-  window.addEventListener('pointercancel', cancel);
+  window.addEventListener('pointercancel', pointerCancel);
+  window.addEventListener('blur', cancel);
   window.addEventListener('keydown', escape, true);
+  return cancel;
 }

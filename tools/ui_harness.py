@@ -25,6 +25,7 @@ from open_recorder.config import Settings  # noqa: E402
 from open_recorder.editor.api import Api  # noqa: E402
 from open_recorder.editor.assistant import Assistant  # noqa: E402
 from open_recorder.editor.controller import Controller  # noqa: E402
+from open_recorder.editor.window import _on_drop  # noqa: E402
 from open_recorder.export import ExportJob  # noqa: E402
 from open_recorder.project import add_file  # noqa: E402
 
@@ -273,8 +274,92 @@ def verify_timeline_gestures(page, ctl, pump, shot):
                     on_done=lambda ok, msg: result.update(ok=ok, msg=msg))
     job._run()
     assert result['ok'], result['msg']
+    verify_project_media_drops(page, ctl, pump, show, assets)
     show(Project.from_dict(original))
     print('timeline pointer checks passed')
+
+
+def verify_project_media_drops(page, ctl, pump, show, assets):
+    from PIL import Image
+
+    still = assets / '01-drop.png'
+    video = assets / '02-drop.mp4'
+    Image.new('RGB', (96, 54), 'green').save(still)
+    subprocess.run([ffmpeg.FFMPEG, '-v', 'error', '-f', 'lavfi', '-i', 'color=white:s=96x54:r=24:d=0.5',
+                    '-c:v', 'libx264', str(video)], check=True)
+    still, video = still.resolve(), video.resolve()
+    current = ctl.session.project.to_dict()
+    show(Project.from_dict({**current, 'lanes': []}))
+    surface = page.locator('.tl-scroll').bounding_box()
+    x, y = int(surface['x'] + 90), int(surface['y'] + 48)
+    row = page.locator('.bin-item')
+    still_row, video_row = row.filter(has_text=still.name), row.filter(has_text=video.name)
+
+    def drop(paths, x, y):
+        _on_drop(ctl)({'dataTransfer': {'files': [{'pywebviewFullPath': str(p)} for p in paths]},
+                       'clientX': x, 'clientY': y})
+        pump(500)
+
+    def undo():
+        page.locator('#undo-btn').click()
+        pump(350)
+
+    def selected():
+        return page.locator('.bin-item.selected .info b').all_text_contents()
+
+    def clips():
+        return ctl.session.project.lanes[0].clips
+
+    drop([video, still], x, y)
+    first, second = clips()
+    assert (Path(first.media), Path(second.media)) == (video, still), (first.media, second.media)
+    assert (first.start, first.end, second.start, second.duration) == (2, 2.5, 2.5, 5)
+    assert still_row.count() == video_row.count() == 1
+    assert page.locator('.clip.k-image').count() == page.locator('.clip.k-video').count() == 1
+
+    drop([still], x, y)
+    assert len(ctl.session.project.lanes) == 2 and clips()[0].start == 2
+    undo()
+    head = page.locator('.area-media .panel-head').bounding_box()
+    drop([video], int(head['x'] + 20), int(head['y'] + 10))
+    assert clips()[-1].start == second.end
+    assert video_row.count() == 1
+    undo()
+
+    def drag_selection():
+        src = video_row.bounding_box()
+        page.mouse.move(src['x'] + 24, src['y'] + 24)
+        page.mouse.down()
+        page.mouse.move(surface['x'] + 450, y, steps=12)
+        page.mouse.up()
+        pump(450)
+        a, b = clips()[-2:]
+        assert (Path(a.media), Path(b.media)) == (still, video)
+        assert (a.start, a.end, b.start) == (10, 15, 15)
+        undo()
+        assert [Path(c.media) for c in clips()] == [video, still]
+
+    still_row.click()
+    video_row.click(modifiers=['Shift'])
+    assert selected() == [still.name, video.name]
+    video_row.click(modifiers=['Control'])
+    assert selected() == [still.name]
+    video_row.click(modifiers=['Control'])
+    drag_selection()
+    assert selected() == [still.name, video.name]
+
+    first_box, last_box = still_row.bounding_box(), video_row.bounding_box()
+    page.mouse.move(last_box['x'] - 3, last_box['y'] + last_box['height'] + 3)
+    page.mouse.down()
+    page.mouse.move(first_box['x'] + 32, first_box['y'] + 2, steps=12)
+    assert page.locator('.bin-marquee').is_visible()
+    page.mouse.up()
+    assert selected() == [still.name, video.name]
+    drag_selection()
+    undo()
+    assert not list(ctl.session.project.clips())
+    assert still_row.count() == video_row.count() == 1
+    print('Explorer drop routing and Project selection checks passed')
 
 
 

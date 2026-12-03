@@ -158,7 +158,7 @@ class Controller:
     def apply(self, ops: list[dict], label: str) -> dict:
         s = self.need()
         notes = s.apply(ops, label or "Edit")
-        if any(o.get("op") in ("add_recording", "add_clip") for o in ops):
+        if any(o.get("op") in ("add_recording", "add_clip", "add_media_batch") for o in ops):
             self.auto_transcribe()
         return {"notes": notes, "state": s.state()}
 
@@ -182,6 +182,16 @@ class Controller:
         keys = s.add_paths(paths)
         self.media_jobs.request(s, keys)
         return {"keys": keys, "state": s.state()}
+
+    def drop_paths(self, folder: str, paths: list[str], start: float | None, lane: str | None) -> dict:
+        s = self.need()
+        if s.folder != Path(folder):
+            raise ValueError("The open project changed before the files could be dropped")
+        result = s.drop_paths(paths, start, lane)
+        self.media_jobs.request(s, result["keys"])
+        if result["keys"] and self.session is s:
+            self.auto_transcribe()
+        return {**result, "state": s.state()}
 
     def rescan(self) -> dict:
         s = self.need()

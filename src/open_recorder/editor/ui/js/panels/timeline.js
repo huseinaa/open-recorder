@@ -35,7 +35,7 @@ export function mount(el) {
   const lanes = h('div', { class: 'tl-lanes' });
   const playheadHead = h('div', { class: 'head' });
   const playhead = h('div', { class: 'playhead' }, playheadHead);
-  const empty = h('div', { class: 'tl-empty' }, 'Drag a file from the Project panel here, or press Record.');
+  const empty = h('div', { class: 'tl-empty' }, 'Drop files from Explorer or Project here, or press Record.');
   const content = h('div', { class: 'tl-content' }, ruler, lanes, playhead, empty);
   const scroll = h('div', { class: 'tl-scroll', tabindex: '-1' }, content);
   const feedback = h('div', { class: 'tl-feedback', role: 'status', hidden: true });

@@ -19,7 +19,7 @@ def test_recording_graph(with_recording):
     plan = plan_for(with_recording)
     g = plan.graph
     assert plan.duration == 21
-    assert "color=c=black:s=1920x1080:r=30:d=21.000" in g
+    assert "color=c=black:s=1920x1080:r=30,trim=end_frame=630" in g
     assert g.index("overlay=x=0:y=0") < g.index("overlay=x=25:y=755")  # screen drawn before the face
     assert "alphamerge" in g and len(plan.masks) == 1 and plan.masks[0].shape == "circle"
     assert g.count("adelay=") == 1  # only the face carries the voice
@@ -30,7 +30,7 @@ def test_recording_graph(with_recording):
 
 def test_screen_starts_at_its_offset(with_recording):
     g = plan_for(with_recording).graph
-    assert "setpts=PTS+0.500/TB" in g and "between(t,0.500,21.000)" in g
+    assert "setpts=PTS+15" in g and "between(n,15,629)" in g
 
 
 def test_cut_makes_two_seeks(with_recording):
@@ -87,9 +87,27 @@ def test_slices_cut_at_every_clip_edge(with_recording):
     assert len([c for _, c in sub_project(with_recording, 600, 630).clips()]) == 1
 
 
+def test_a_clip_one_frame_short_holds_its_last_frame(with_recording):
+    """eof_action=pass showed the black canvas for one frame at cuts that are not on a whole frame."""
+    g = plan_for(with_recording).graph
+    assert "eof_action=repeat" in g and "eof_action=pass" not in g
+
+
+def test_a_cut_between_frames_still_covers_the_slice_start(project):
+    p, _ = apply(project, [{"op": "add_clip", "media": "broll.mp4", "start": 5.244, "src_out": 0.183}])
+    assert slices(p) == [(0, 157), (157, 163)]
+    sub = sub_project(p, 157, 163)
+    (_, clip), = sub.clips()
+    assert (clip.start, clip.src_in, clip.src_out) == (0, 0, 0.183)
+    picture = build(sub, Path("p.mp4"), ["-c:v", "libx264"], Path("masks"), audio=False, frames=6)
+    assert "between(n,0,5)" in picture.graph
+    assert picture.args.count("-t") == 1  # input trim only
+
+
 def test_sound_only_and_picture_only_plans(with_recording):
     sound = build(with_recording, Path("s.wav"), [], Path("masks"), video=False, audio_args=["-c:a", "pcm_s16le"])
     assert "[vout]" not in sound.graph and "color=" not in sound.graph and "pcm_s16le" in sound.args
-    picture = build(with_recording, Path("p.mp4"), ["-c:v", "libx264"], Path("masks"), audio=False, frames=630)
+    sub = sub_project(with_recording, 15, 600)
+    picture = build(sub, Path("p.mp4"), ["-c:v", "libx264"], Path("masks"), audio=False, frames=585)
     assert "[aout]" not in picture.graph and "-an" in picture.args
-    assert picture.args[picture.args.index("-frames:v") + 1] == "630"
+    assert picture.args[picture.args.index("-frames:v") + 1] == "585"
