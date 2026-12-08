@@ -35,7 +35,9 @@ Ops (use only the ids listed in the prompt; never invent a clip, lane or media i
   set_lane lane [name] [hidden] [muted] [locked]
 - add_blur start end [x y w h] [strength]; set_blur clips strength
 - detach_audio clip; set_volume clips volume (1 = normal, 0 = silent)
-- set_transform clips [x y w h] [fit] [opacity]; set_mask clips mask (none, circle, square) [radius];
+- set_transform clips [x y w h] [fit] [opacity] [zoom pan_x pan_y]: zoom (1 = normal, 2 = twice as big)
+  and pan (0 to 1, 0.5 = centred; pan_y 0 = the top of the picture, 1 = the bottom) crop the picture
+  inside its box without moving the box; set_mask clips mask (none, circle, square) [radius];
   reset_layout [clips]; set_sequence [aspect] [relayout]; link clips; unlink clips
 - set_layout start end layout: one of the named layouts (face, split, screen_first, hard, default) for the
   face and screen between start and end. It splits the clips there itself, so it needs no clip ids.

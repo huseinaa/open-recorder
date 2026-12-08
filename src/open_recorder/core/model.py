@@ -41,6 +41,16 @@ class Transform:
     mask: str = "none"        # none, circle, square
     radius: float = 0.18      # square mask corner, as a fraction of the box's shorter side
     opacity: float = 1.0
+    # The crop: how the picture sits inside its box. zoom 1 = as fit/fill places it, 2 = twice as
+    # big. pan 0 / 0.5 / 1 = left (top) edge, centre, right (bottom) edge of the picture lined up
+    # with the box's, the way CSS object-position works.
+    zoom: float = 1.0
+    pan_x: float = 0.5
+    pan_y: float = 0.5
+
+    @property
+    def cropped(self) -> bool:
+        return abs(self.zoom - 1) > 1e-6 or abs(self.pan_x - 0.5) > 1e-6 or abs(self.pan_y - 0.5) > 1e-6
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "Transform":

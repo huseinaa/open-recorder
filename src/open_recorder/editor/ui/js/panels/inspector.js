@@ -4,7 +4,7 @@ import { deleteSelected, selectedClip, splitAtPlayhead } from '../actions.js';
 import { edit } from '../bridge.js';
 import { duration, h, iconButton } from '../dom.js';
 import { icon } from '../icons.js';
-import { activeLink, canvasSize, clipEnd, state, subscribe } from '../store.js';
+import { activeLink, canvasSize, clipEnd, isCropped, state, subscribe } from '../store.js';
 
 export function mount(el) {
   const render = () => el.replaceChildren(build());
@@ -54,6 +54,16 @@ function build() {
       h('div', { class: 'fx-actions' },
         h('button', { class: 'btn', onclick: () => edit([{ op: 'reset_layout', clips: [id] }], 'Reset layout'),
           html: `${icon('reset')}<span>Default place</span>` }))));
+    // The crop: the picture inside the box, zoomed and slid, without moving the box.
+    const resetCrop = isCropped(t) ? () => set({ zoom: 1, pan_x: 0.5, pan_y: 0.5 }, 'Reset crop') : null;
+    wrap.append(section('Crop',
+      row('Zoom', scrub(Math.round((t.zoom ?? 1) * 100), v => set({ zoom: v / 100 }, 'Crop'),
+        { min: 20, max: 800, suffix: '%' }), resetCrop),
+      row('Picture', pair(
+        scrub(Math.round((t.pan_x ?? 0.5) * 100), v => set({ pan_x: v / 100 }, 'Crop'), { min: 0, max: 100, suffix: '%' }),
+        scrub(Math.round((t.pan_y ?? 0.5) * 100), v => set({ pan_y: v / 100 }, 'Crop'), { min: 0, max: 100, suffix: '%' }))),
+      h('div', { class: 'fx-hint' }, 'Picture: 0% shows the left or top of it, 100% the right or bottom. ' +
+        'Or double-click the layer on the canvas: drag to slide it, scroll to zoom.')));
   }
   if (clip.effect === 'blur') {
     wrap.append(section('Blur', row('Strength', scrub(Math.round(clip.strength), v =>

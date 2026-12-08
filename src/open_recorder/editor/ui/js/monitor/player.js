@@ -1,7 +1,7 @@
 // Playback for the monitor. Each clip gets its own <video>, <img>, <audio> or blur layer, laid out
 // in canvas pixels. A master clock drives the timeline, and each element is kept within a few
 // frames of it. Good enough to judge cuts; the export is the exact render.
-import { canvasSize, clipEnd, projectDuration, set, state } from '../store.js';
+import { canvasSize, clipEnd, isCropped, picture, projectDuration, set, state } from '../store.js';
 
 const EPS = 1e-4;
 const DRIFT_PLAYING = 0.25;   // seconds of drift tolerated while playing before a re-seek
@@ -17,6 +17,7 @@ export class Player {
     this.t = 0;
     this.raf = 0;
     this.previews = new Map(); // clip id -> transform being dragged
+    this.cropEdit = null;      // clip id whose whole picture shows while its crop is being changed
   }
 
   setProject(project, media) {
@@ -101,9 +102,20 @@ export class Player {
     s.zIndex = item.z;
     s.opacity = t.opacity ?? 1;
     const r = (t.radius ?? 0.18) * Math.min(w, h);
-    s.borderRadius = t.mask === 'circle' ? '50%' : t.mask === 'square' ? `${r}px` : '0';
-    s.clipPath = t.mask === 'circle' ? `circle(${Math.min(w, h) / 2}px at 50% 50%)` : t.mask === 'square' ? `inset(0 round ${r}px)` : 'none';
+    const editing = this.cropEdit === item.clip.id;
+    s.borderRadius = editing ? '0' : t.mask === 'circle' ? '50%' : t.mask === 'square' ? `${r}px` : '0';
+    s.clipPath = editing ? 'none' : t.mask === 'circle' ? `circle(${Math.min(w, h) / 2}px at 50% 50%)` : t.mask === 'square' ? `inset(0 round ${r}px)` : 'none';
     rec.el.classList.toggle('cover', t.fit === 'cover');
+    rec.el.classList.toggle('crop-edit', editing);
+    // The crop: size and place the picture inside the box by hand. Uncropped, CSS fit does it.
+    const inner = rec.el.firstElementChild;
+    const m = this.media[item.clip.media] || {};
+    if (inner && item.clip.effect !== 'blur') {
+      const p = m.width && m.height && (isCropped(t) || editing) ? picture(t, m.width, m.height, w, h) : null;
+      inner.classList.toggle('cropped', Boolean(p));
+      Object.assign(inner.style, p ? { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` }
+        : { left: '', top: '', width: '', height: '' });
+    }
     if (item.clip.effect === 'blur') s.setProperty('--blur', `${item.clip.strength / 2}px`);
   }
 

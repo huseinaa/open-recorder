@@ -23,6 +23,7 @@ OP_SCHEMA = {
         "clip": _str, "clips": _ids, "lane": _str, "lanes": _ids, "media": _str, "recording": _str,
         "ripple": _bool, "insert": _bool, "link": _bool, "relayout": _bool, "hidden": _bool, "muted": _bool, "locked": _bool,
         "x": _num, "y": _num, "w": _num, "h": _num, "opacity": _num, "radius": _num,
+        "zoom": _num, "pan_x": _num, "pan_y": _num,
         "strength": _num, "volume": _num, "index": {"type": "integer"}, "name": _str,
         "kind": {"type": "string", "enum": list(LANE_KINDS)},
         "mask": {"type": "string", "enum": list(MASKS)},

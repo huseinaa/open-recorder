@@ -705,6 +705,132 @@ def verify_group_gestures(page, ctl, pump, show):
     print('multiple selection and group drag checks passed')
 
 
+def verify_canvas_gestures(page, ctl, pump, shot):
+    """Move and resize layers on the Program monitor with real pointer drags."""
+    page.evaluate("""async () => {
+        const { set, canvasSize, findClip } = await import('./js/store.js');
+        set({ playhead: 1, selection: [], focus: null });
+        window.__orBox = cid => {
+            const ov = document.querySelector('.overlay').getBoundingClientRect();
+            const [W, H] = canvasSize();
+            const s = ov.width / W;
+            const t = findClip(cid).clip.transform;
+            return { x: ov.left + t.x * W * s, y: ov.top + t.y * H * s, w: t.w * W * s, h: t.h * H * s, s, W, H };
+        };
+    }""")
+    pump(300)
+
+    def clip(cid):
+        for lane in ctl.session.project.lanes:
+            for c in lane.clips:
+                if c.id == cid:
+                    return c
+        raise KeyError(cid)
+
+    face = next(c for lane in ctl.session.project.lanes for c in lane.clips
+                if c.role == 'face' and c.video and c.start <= 1 < c.end)
+
+    def box(cid):
+        return page.evaluate("cid => window.__orBox(cid)", cid)
+
+    def drag(x0, y0, x1, y1, escape=False):
+        page.mouse.move(x0, y0)
+        page.mouse.down()
+        page.mouse.move(x1, y1, steps=12)
+        if escape:
+            page.keyboard.press('Escape')
+        page.mouse.up()
+        pump(500)
+
+    # 1. One press on an unselected layer picks it and moves it down.
+    b = box(face.id)
+    t0 = clip(face.id).transform
+    drag(b['x'] + b['w'] / 2, b['y'] + b['h'] / 2, b['x'] + b['w'] / 2 + 3, b['y'] + b['h'] / 2 + 120)
+    t1 = clip(face.id).transform
+    expect = 120 / b['s'] / b['H']
+    assert abs((t1.y - t0.y) - expect) < 0.02, ('move down', t0.y, t1.y, expect)
+    assert abs(t1.w - t0.w) < 1e-6 and abs(t1.h - t0.h) < 1e-6, 'a move must not resize'
+    shot('07b-canvas-moved')
+
+    # 2. A corner makes it bigger and keeps the picture's shape.
+    b = box(face.id)
+    ratio = t1.w / t1.h
+    drag(b['x'] + b['w'], b['y'] + b['h'], b['x'] + b['w'] + 60, b['y'] + b['h'] + 60)
+    t2 = clip(face.id).transform
+    assert t2.w > t1.w + 0.02, ('corner grow', t1.w, t2.w)
+    assert abs(t2.w / t2.h - ratio) < 0.01, ('aspect kept', ratio, t2.w / t2.h)
+    assert abs(t2.x - t1.x) < 1e-6 and abs(t2.y - t1.y) < 1e-6, 'the opposite corner stays put'
+
+    # 3. And smaller from the top-left corner.
+    b = box(face.id)
+    drag(b['x'], b['y'], b['x'] + 40, b['y'] + 40)
+    t3 = clip(face.id).transform
+    assert t3.w < t2.w - 0.02, ('corner shrink', t2.w, t3.w)
+    assert abs((t3.x + t3.w) - (t2.x + t2.w)) < 1e-4, 'the right edge stays put'
+
+    # 4. The top side stretches only the height, the bottom edge stays put.
+    b = box(face.id)
+    drag(b['x'] + b['w'] / 2, b['y'], b['x'] + b['w'] / 2, b['y'] - 50)
+    t4 = clip(face.id).transform
+    assert t4.h > t3.h + 0.01 and abs(t4.w - t3.w) < 1e-6, ('side stretch', t3, t4)
+    assert abs((t4.y + t4.h) - (t3.y + t3.h)) < 1e-4, 'the bottom edge stays put'
+
+    # 5. Escape puts it back, nothing is saved.
+    b = box(face.id)
+    drag(b['x'] + b['w'] / 2, b['y'] + b['h'] / 2, b['x'] + b['w'] / 2 - 80, b['y'] + b['h'] / 2 - 80, escape=True)
+    assert clip(face.id).transform == t4, 'escape must cancel'
+
+    # 6. The drag keeps following when the pointer leaves the canvas.
+    b = box(face.id)
+    ov = page.locator('.overlay').bounding_box()
+    drag(b['x'] + b['w'] / 2, b['y'] + b['h'] / 2, b['x'] + b['w'] / 2, ov['y'] + ov['height'] + 40)
+    t6 = clip(face.id).transform
+    assert t6.y > t4.y + 0.05, ('off-canvas drag', t4.y, t6.y)
+    assert page.locator('.sel-box').count() == 1 and page.locator('.minibar:not(.hidden)').count() == 1
+    shot('07c-canvas-resized')
+    for _ in range(5):
+        page.keyboard.press('Control+z')
+        pump(250)
+    back = clip(face.id).transform
+    assert abs(back.x - t0.x) < 1e-6 and abs(back.y - t0.y) < 1e-6 and abs(back.w - t0.w) < 1e-6, ('undo', t0, back)
+    print('canvas move and resize checks passed')
+
+    # Crop: double-click the layer, slide the picture, zoom with the wheel, the box never moves.
+    b = box(face.id)
+    cx, cy = b['x'] + b['w'] / 2, b['y'] + b['h'] / 2
+    page.mouse.dblclick(cx, cy)
+    pump(400)
+    assert page.locator('.sel-box.crop').count() == 1 and page.locator('.crop-pic').count() == 1, 'crop mode'
+    page.mouse.move(cx, cy)
+    page.mouse.wheel(0, 400)                       # scroll down = zoom out
+    pump(900)
+    c1 = clip(face.id).transform
+    assert c1.zoom < 0.9, ('wheel zoom out', c1.zoom)
+    drag(cx, cy, cx + 40, cy - 60)                 # slide the picture up: show more of the bottom
+    c2 = clip(face.id).transform
+    assert (c2.x, c2.y, c2.w, c2.h) == (back.x, back.y, back.w, back.h), 'crop must not move the box'
+    assert c2.pan_y != c1.pan_y or c2.pan_x != c1.pan_x, ('pan', c1, c2)
+    shot('07d-crop-mode')
+    page.locator('.cropbar [title="Zoom in"]').click()
+    pump(500)
+    assert clip(face.id).transform.zoom > c2.zoom
+    page.keyboard.press('Enter')
+    pump(400)
+    assert page.locator('.sel-box.crop').count() == 0 and page.locator('.sel-box').count() == 1, 'Enter leaves crop mode'
+    shot('07e-cropped')
+    zoom_field = page.locator('.fx-section', has_text='Crop').locator('input.scrub').first
+    zoom_field.fill('100')
+    zoom_field.press('Enter')
+    pump(500)
+    assert abs(clip(face.id).transform.zoom - 1) < 1e-6, 'zoom typed in Effect Controls'
+    for _ in range(4):
+        page.keyboard.press('Control+z')
+        pump(250)
+    t_undo = clip(face.id).transform
+    assert (t_undo.zoom, t_undo.pan_x, t_undo.pan_y) == (1.0, 0.5, 0.5), ('crop undo', t_undo)
+    print('canvas crop checks passed')
+
+
 def main(out_dir: str, ai: bool = False) -> int:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -790,6 +916,7 @@ def main(out_dir: str, ai: bool = False) -> int:
         page.click(".toast >> text=Use the default layout")
         pump(800)
         shot("07-vertical")
+        verify_canvas_gestures(page, ctl, pump, shot)
 
         # blur clip
         page.click("[title='Add blur at the playhead (3 s)']")

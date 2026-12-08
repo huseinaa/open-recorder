@@ -70,6 +70,14 @@ def full(seq: Sequence) -> Transform:
     return Transform(fit="contain")
 
 
+def picture(t: Transform, mw: float, mh: float, bw: float, bh: float) -> tuple[float, float, float, float]:
+    """Where the picture sits inside its box (x, y, w, h in box pixels), crop included. The same
+    sums run in the page (store.js picture), so the preview and the export agree."""
+    base = max(bw / mw, bh / mh) if t.fit == "cover" else min(bw / mw, bh / mh)
+    pw, ph = mw * base * t.zoom, mh * base * t.zoom
+    return (bw - pw) * t.pan_x, (bh - ph) * t.pan_y, pw, ph
+
+
 def for_media(seq: Sequence, media: Media, role: str = "", with_screen: bool = True) -> Transform:
     """The default box for a clip of this media on a lane with this role."""
     if role == "face" or media.role == "camera":

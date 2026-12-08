@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core import Clip, Media, Project
+from ..core.layout import picture
 from .masks import MaskSpec
 
 GRAPH_TOKEN = "{GRAPH}"
@@ -54,6 +55,15 @@ def place(clip: Clip, media: Media, cw: int, ch: int) -> Layer:
     t = clip.transform
     bx, by = round(t.x * cw), round(t.y * ch)
     bw, bh = even(t.w * cw), even(t.h * ch)
+    if t.cropped and media.width and media.height:
+        # Scale the picture, lay it on a transparent sheet at its offset, cut the box out of it.
+        ox, oy, pw, ph = picture(t, media.width, media.height, bw, bh)
+        ox, oy, pw, ph = round(ox), round(oy), even(pw), even(ph)
+        left, top = max(0, ox), max(0, oy)
+        cx, cy = left - ox, top - oy
+        sheet_w, sheet_h = max(left + pw, cx + bw), max(top + ph, cy + bh)
+        return Layer(f"{SQUARE},scale={pw}:{ph},format=rgba,pad={sheet_w}:{sheet_h}:{left}:{top}:color=black@0,"
+                     f"crop={bw}:{bh}:{cx}:{cy}", bw, bh, bx, by)
     if t.fit == "cover" or not (media.width and media.height):
         return Layer(f"{SQUARE},scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh}",
                      bw, bh, bx, by)

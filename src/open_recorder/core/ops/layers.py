@@ -17,8 +17,10 @@ def _clamp(v, lo, hi):
 
 @op("set_transform")
 def set_transform(p: Project, clips, x: float | None = None, y: float | None = None, w: float | None = None,
-                  h: float | None = None, fit: str | None = None, opacity: float | None = None):
-    """Place a clip's box: x, y, w, h are fractions of the canvas (0 to 1, the box may hang off)."""
+                  h: float | None = None, fit: str | None = None, opacity: float | None = None,
+                  zoom: float | None = None, pan_x: float | None = None, pan_y: float | None = None):
+    """Place a clip's box: x, y, w, h are fractions of the canvas (0 to 1, the box may hang off).
+    zoom, pan_x, pan_y crop the picture inside the box without moving the box."""
     for cid in ids(clips):
         _, clip = get(p, cid)
         t = clip.transform
@@ -34,6 +36,11 @@ def set_transform(p: Project, clips, x: float | None = None, y: float | None = N
             t.fit = fit
         if opacity is not None:
             t.opacity = _clamp(opacity, 0.0, 1.0)
+        if zoom is not None:
+            t.zoom = _clamp(zoom, 0.2, 8.0)
+        for key, value in (("pan_x", pan_x), ("pan_y", pan_y)):
+            if value is not None:
+                setattr(t, key, _clamp(value, 0.0, 1.0))
     return None
 
 

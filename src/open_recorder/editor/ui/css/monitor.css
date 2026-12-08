@@ -6,15 +6,31 @@
 .layer { position: absolute; overflow: hidden; }
 .layer video, .layer img { width: 100%; height: 100%; display: block; object-fit: contain; pointer-events: none; }
 .layer.cover video, .layer.cover img { object-fit: cover; }
+.layer video.cropped, .layer img.cropped { position: absolute; object-fit: fill; max-width: none; }
+.layer.crop-edit { overflow: visible; }
 .layer.blur { backdrop-filter: blur(var(--blur, 20px)); -webkit-backdrop-filter: blur(var(--blur, 20px)); }
 .overlay { position: absolute; inset: 0; }
-.sel-box { position: absolute; border: 1px solid var(--brand); cursor: move; }
+.sel-box { position: absolute; border: 1px solid var(--brand); cursor: move; touch-action: none; }
 .sel-box.round { border-radius: 50%; }
-.sel-box .hd { position: absolute; width: 10px; height: 10px; background: #fff; border: 1px solid var(--brand); border-radius: 2px; }
-.sel-box .hd.nw { left: -5px; top: -5px; cursor: nwse-resize; }
-.sel-box .hd.ne { right: -5px; top: -5px; cursor: nesw-resize; }
-.sel-box .hd.sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
-.sel-box .hd.se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.sel-box .hd { position: absolute; width: 12px; height: 12px; background: #fff; border: 1px solid var(--brand); border-radius: 2px; }
+.sel-box .hd::after { content: ""; position: absolute; inset: -6px; }   /* a bigger grab area than it looks */
+.sel-box .hd.nw { left: -6px; top: -6px; cursor: nwse-resize; }
+.sel-box .hd.ne { right: -6px; top: -6px; cursor: nesw-resize; }
+.sel-box .hd.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+.sel-box .hd.se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+.sel-box .hd.n { left: calc(50% - 6px); top: -6px; cursor: ns-resize; }
+.sel-box .hd.s { left: calc(50% - 6px); bottom: -6px; cursor: ns-resize; }
+.sel-box .hd.w { left: -6px; top: calc(50% - 6px); cursor: ew-resize; }
+.sel-box .hd.e { right: -6px; top: calc(50% - 6px); cursor: ew-resize; }
+.overlay { touch-action: none; }
+/* Crop mode: everything outside the box is dimmed, the whole picture shows with a dashed outline. */
+.sel-box.crop { border: 2px solid #fff; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55); cursor: grab; }
+body.canvas-dragging .sel-box.crop { cursor: grabbing; }
+.crop-pic { position: absolute; border: 1px dashed rgba(255, 255, 255, 0.8); pointer-events: none; }
+.cropbar { align-items: center; }
+.cropbar input[type=range] { width: 120px; accent-color: var(--brand); }
+.cropbar .zoom-val { min-width: 40px; text-align: right; font-size: var(--fs-sm, 12px); color: var(--muted); padding-right: 2px; }
+body.canvas-dragging, body.canvas-dragging * { user-select: none; }
 .minibar { position: absolute; display: flex; gap: 2px; padding: 3px; border-radius: var(--r-md); background: var(--raised); box-shadow: var(--shadow-pop); white-space: nowrap; z-index: 3; }
 .minibar .icon-btn { width: 26px; height: 26px; }
 .minibar .sep { width: 1px; background: var(--line-strong); margin: 3px 2px; }

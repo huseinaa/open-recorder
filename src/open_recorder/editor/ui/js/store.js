@@ -99,6 +99,19 @@ export function focusClip() {
   return sel.every(id => group.has(id)) ? found : {};
 }
 
+// Where the picture sits inside its box, crop included: {x, y, w, h} in box pixels. The same sums
+// as core/layout.py picture(), so the preview matches the export.
+export function picture(t, mw, mh, bw, bh) {
+  const base = t.fit === 'cover' ? Math.max(bw / mw, bh / mh) : Math.min(bw / mw, bh / mh);
+  const zoom = t.zoom ?? 1;
+  const w = mw * base * zoom, h = mh * base * zoom;
+  return { x: (bw - w) * (t.pan_x ?? 0.5), y: (bh - h) * (t.pan_y ?? 0.5), w, h };
+}
+
+export function isCropped(t) {
+  return Math.abs((t.zoom ?? 1) - 1) > 1e-6 || Math.abs((t.pan_x ?? 0.5) - 0.5) > 1e-6 || Math.abs((t.pan_y ?? 0.5) - 0.5) > 1e-6;
+}
+
 export function canvasSize(p = state.project) {
   return { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080], '4:5': [1080, 1350] }[p?.sequence?.aspect] || [1920, 1080];
 }
