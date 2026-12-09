@@ -2,6 +2,7 @@
 // in canvas pixels. A master clock drives the timeline, and each element is kept within a few
 // frames of it. Good enough to judge cuts; the export is the exact render.
 import { canvasSize, clipEnd, isCropped, picture, projectDuration, set, state } from '../store.js';
+import { textHtml } from '../text.js';
 
 const EPS = 1e-4;
 const DRIFT_PLAYING = 0.25;   // seconds of drift tolerated while playing before a re-seek
@@ -40,7 +41,8 @@ export class Player {
 
   mediaUrl(item) {
     if (!item) return null;
-    return item.clip.effect === 'blur' ? 'blur' : (this.media[item.clip.media] || {}).url || null;
+    if (item.clip.effect === 'blur' || item.clip.effect === 'text') return item.clip.effect;
+    return (this.media[item.clip.media] || {}).url || null;
   }
 
   drop(id) {
@@ -60,6 +62,9 @@ export class Player {
     if (clip.effect === 'blur') {
       el = document.createElement('div');
       el.className = 'layer blur';
+    } else if (clip.effect === 'text') {
+      el = document.createElement('div');
+      el.className = 'layer text';
     } else if (!clip.video || m.kind === 'audio') {
       el = video = document.createElement('audio');
       el.preload = 'auto';
@@ -110,7 +115,15 @@ export class Player {
     // The crop: size and place the picture inside the box by hand. Uncropped, CSS fit does it.
     const inner = rec.el.firstElementChild;
     const m = this.media[item.clip.media] || {};
-    if (inner && item.clip.effect !== 'blur') {
+    if (item.clip.effect === 'text') {
+      // Redrawn only when the words, the style or the box size change.
+      const [W, H] = canvasSize(this.project);
+      const sig = JSON.stringify([item.clip.text, item.clip.style, Math.round(w), Math.round(h), W, H]);
+      if (rec.sig !== sig) {
+        rec.sig = sig;
+        rec.el.innerHTML = textHtml(item.clip.text, item.clip.style, Math.round(w), Math.round(h), Math.min(W, H));
+      }
+    } else if (inner && !item.clip.effect) {
       const p = m.width && m.height && (isCropped(t) || editing) ? picture(t, m.width, m.height, w, h) : null;
       inner.classList.toggle('cropped', Boolean(p));
       Object.assign(inner.style, p ? { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` }

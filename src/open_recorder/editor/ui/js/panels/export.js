@@ -1,9 +1,10 @@
 // Export: name, quality, then a progress bar, then show the file.
 import { pause } from '../actions.js';
 import { call, on, quiet } from '../bridge.js';
-import { duration, h, modal } from '../dom.js';
+import { duration, h, modal, toast } from '../dom.js';
 import { icon } from '../icons.js';
 import { canvasSize, projectDuration, state } from '../store.js';
+import { drawText } from '../text.js';
 
 const QUALITY = [['high', 'High', 'Biggest file, for YouTube'], ['normal', 'Normal', 'Good for most uses'], ['small', 'Small', 'For sharing quickly']];
 let listener = null;
@@ -40,8 +41,22 @@ export async function openExport() {
       h('p', { class: 'muted tabular', style: { marginTop: '8px' } }, `${Math.round(fraction * 100)}%`),
       h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => quiet('export_cancel') }, 'Cancel export')),
     ];
+    // Text clips are drawn by the page (the browser shapes Arabic properly), once per look.
+    const drawing = (done, total) => [
+      h('h2', {}, 'Drawing the text…'),
+      h('div', { class: 'progress' }, h('i', { style: { width: `${Math.round((done / Math.max(1, total)) * 100)}%` } })),
+      h('p', { class: 'muted tabular', style: { marginTop: '8px' } }, `${done} of ${total}`),
+    ];
+    async function drawTexts() {
+      const jobs = (await call('text_jobs'))?.jobs || [];
+      for (let i = 0; i < jobs.length; i++) {
+        body.replaceChildren(...drawing(i, jobs.length));
+        await call('text_put', jobs[i].key, await drawText(jobs[i]));
+      }
+    }
     async function start() {
       try {
+        await drawTexts();
         await call('export_start', name.value.trim() || state.name, quality);
         body.replaceChildren(...running(0));
         listener = (kind, p) => {
@@ -61,7 +76,10 @@ export async function openExport() {
             ]));
           }
         };
-      } catch (e) { /* toast shown */ }
+      } catch (e) {
+        if (!e.handled) toast(`Could not draw the text: ${e.message || e}`, 'error');
+        body.replaceChildren(...form());
+      }
     }
     body.replaceChildren(...form());
     return body;

@@ -32,7 +32,7 @@ function wave(key, repaint) {
   return null;
 }
 
-const KIND_ICON = { face: 'face', screen: 'screen', video: 'video', image: 'image', audio: 'audio', blur: 'blur' };
+const KIND_ICON = { face: 'face', screen: 'screen', video: 'video', image: 'image', audio: 'audio', blur: 'blur', text: 'text' };
 
 export function renderLanes(container, repaint) {
   container.replaceChildren();
@@ -42,7 +42,8 @@ export function renderLanes(container, repaint) {
     for (const clip of lane.clips) {
       const kind = clipKind(lane, clip);
       const m = state.media[clip.media];
-      const name = clip.effect === 'blur' ? `Blur ${Math.round(clip.strength)}` : (m?.name || clip.media);
+      const name = clip.effect === 'blur' ? `Blur ${Math.round(clip.strength)}`
+        : clip.effect === 'text' ? (clip.text.replace(/\*/g, '').trim() || 'Text') : (m?.name || clip.media);
       const w = (clip.src_out - clip.src_in) * state.pps;
       const el = h('div', {
         class: `clip k-${kind} ${sel.has(clip.id) ? 'selected' : ''} ${!clip.audio && !clip.video ? 'muted-audio' : ''}`,

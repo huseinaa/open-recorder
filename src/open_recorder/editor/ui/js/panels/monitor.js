@@ -15,6 +15,11 @@ export function mount(el) {
     ...ASPECTS.map(([v, label]) => h('option', { value: v }, label)));
   aspect.addEventListener('change', () => changeAspect(aspect.value));
   const safeBtn = iconButton('safe', 'Show the safe zone', () => set({ safe: !state.safe }));
+  // Viewer zoom: only how close you look, never the video. Shift + scroll (or a trackpad pinch) zooms
+  // at the pointer; zoomed in, scroll or a middle-button drag moves around; the badge goes back to fit.
+  const view = { zoom: 1, x: 0, y: 0 };
+  const zoomBadge = h('button', { class: 'btn ghost zoom-badge', title: 'Shift + scroll to zoom in. Click to fit the canvas again.' }, 'Fit');
+  zoomBadge.addEventListener('click', () => { Object.assign(view, { zoom: 1, x: 0, y: 0 }); fit(); });
   const body = h('div', { class: 'mon-body' });
   const wrap = h('div', { class: 'stage-wrap' });
   const stage = h('div', { class: 'stage' });
@@ -28,7 +33,7 @@ export function mount(el) {
   const total = h('span', { class: 'dur tabular' });
   const playBtn = h('button', { class: 'icon-btn play', title: 'Play (Space)', onclick: togglePlay, html: icon('play') });
   el.replaceChildren(
-    h('div', { class: 'panel-head mon-head' }, h('h3', {}, 'Program'), safeBtn, aspect),
+    h('div', { class: 'panel-head mon-head' }, h('h3', {}, 'Program'), zoomBadge, safeBtn, aspect),
     body,
     h('div', { class: 'transport' }, tc,
       h('div', { class: 'controls' },
@@ -47,8 +52,17 @@ export function mount(el) {
   const fit = () => {
     const [W, H] = canvasSize();
     const bw = body.clientWidth - 32, bh = body.clientHeight - 32;
-    scale = Math.max(0.05, Math.min(bw / W, bh / H));
-    Object.assign(wrap.style, { width: `${W * scale}px`, height: `${H * scale}px` });
+    scale = Math.max(0.05, Math.min(bw / W, bh / H)) * view.zoom;
+    if (view.zoom <= 1) { view.x = 0; view.y = 0; }
+    // keep some of the canvas in sight however far it is dragged
+    const ww = W * scale, wh = H * scale;
+    const mx = Math.max(0, (ww + body.clientWidth) / 2 - 80), my = Math.max(0, (wh + body.clientHeight) / 2 - 80);
+    view.x = Math.min(mx, Math.max(-mx, view.x));
+    view.y = Math.min(my, Math.max(-my, view.y));
+    Object.assign(wrap.style, { width: `${ww}px`, height: `${wh}px`,
+      left: `${(body.clientWidth - ww) / 2 + view.x}px`, top: `${(body.clientHeight - wh) / 2 + view.y}px` });
+    zoomBadge.textContent = view.zoom <= 1 ? 'Fit' : `${Math.round(view.zoom * 100)}%`;
+    zoomBadge.classList.toggle('on', view.zoom > 1);
     Object.assign(stage.style, { width: `${W}px`, height: `${H}px`, transform: `scale(${scale})` });
     drawSafe();
     handles.render();
@@ -64,6 +78,43 @@ export function mount(el) {
     overlay.prepend(h('div', { class: 'safe', style: { left: `${box.x * W * scale}px`, top: `${box.y * H * scale}px`,
       width: `${box.w * W * scale}px`, height: `${box.h * H * scale}px` } }));
   };
+  // Zoom toward the pointer: the canvas point under it stays under it.
+  const zoomAt = (clientX, clientY, factor) => {
+    const r = body.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+    const zoom = Math.min(16, Math.max(1, view.zoom * factor));
+    if (zoom === view.zoom) return;
+    const [W, H] = canvasSize();
+    const cx = (clientX - w.left) / scale, cy = (clientY - w.top) / scale;
+    const next = scale * zoom / view.zoom;
+    view.zoom = zoom;
+    view.x = (clientX - r.left) - cx * next - (body.clientWidth - W * next) / 2;
+    view.y = (clientY - r.top) - cy * next - (body.clientHeight - H * next) / 2;
+    fit();
+  };
+  body.addEventListener('wheel', e => {
+    if (e.defaultPrevented) return;              // the crop zoom took it
+    const d = e.deltaY || e.deltaX;              // Shift turns the wheel sideways in Chromium
+    if (e.shiftKey || e.ctrlKey) {
+      e.preventDefault();
+      zoomAt(e.clientX, e.clientY, Math.exp(-d * 0.002));
+    } else if (view.zoom > 1) {
+      e.preventDefault();
+      view.x -= e.deltaX;
+      view.y -= e.deltaY;
+      fit();
+    }
+  }, { passive: false });
+  body.addEventListener('pointerdown', e => {
+    if (e.button !== 1 || view.zoom <= 1) return;   // middle button: move around
+    e.preventDefault();
+    const x0 = e.clientX - view.x, y0 = e.clientY - view.y;
+    body.setPointerCapture(e.pointerId);
+    body.classList.add('panning');
+    const move = ev => { view.x = ev.clientX - x0; view.y = ev.clientY - y0; fit(); };
+    const up = () => { body.removeEventListener('pointermove', move); body.classList.remove('panning'); };
+    body.addEventListener('pointermove', move);
+    body.addEventListener('pointerup', up, { once: true });
+  });
   const ro = new ResizeObserver(fit);
   ro.observe(body);
   window.addEventListener('or-layout', fit);

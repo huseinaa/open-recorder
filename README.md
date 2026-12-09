@@ -42,7 +42,7 @@ It's the tool I use every day. Here's how to use it too.
 - **Projects.** Pick one folder on the first launch. *Record now* saves straight into it; every
   *New project* is a named folder inside it, and every take you record in a project lands on its
   timeline.
-- **A simple timeline** with identical lanes that accept video, images, sound and blur clips.
+- **A simple timeline** with identical lanes that accept video, images, sound, text and blur clips.
   Restore trimmed footage by dragging an edge, and insert clips with later material moving together.
   Split, trim, move, delete, close gaps, split
   the sound from the picture, undo everything.
@@ -52,6 +52,8 @@ It's the tool I use every day. Here's how to use it too.
   4:5. The layout follows: on 9:16 the screen sits across the top and your face in a tall rounded
   rectangle under it.
 - **Blur** a part of the screen (a password, an email) for as long as you need.
+- **Text and captions** with no image files: type the words, `*word*` colours one word, `{word}` makes it
+  big. Arabic and English mix properly. Tajawal and Inter are built in (SIL Open Font License).
 - **An AI that edits.** Ask "cut the silences" or "remove the repeated takes" and it changes the
   timeline. It runs on the Claude Code or Codex you already use, on your own subscription. Every AI
   edit is one Ctrl+Z.
@@ -167,12 +169,14 @@ in the middle, **Effect Controls** and **AI** on the right, and the **timeline**
   **Restore saved link** to reactivate the group.
 - Copy or cut selected clips, then paste at the playhead onto the lowest unlocked lane with room.
   Pasting a group keeps its spacing. Right-click a timeline position for **Paste here** on that lane.
-- Select your face clip and drag it on the video, pull a corner to resize it, and pick circle,
-  square or none in the small bar above it.
+- Select your face clip and drag it on the video, pull a corner to resize it (a side to stretch it),
+  and pick circle, square or none in the small bar above it. Double-click it, or press the crop
+  button, to crop: drag the picture inside its box and scroll to zoom, the box stays put.
 - Right-click a source file to delete it. It goes to the Recycle Bin, and its clips leave the
   timeline. A file you linked from another folder is only removed from the project.
 - **Add Lane** adds an unnamed lane for any clip type. Each lane has hide, mute, lock and ordering
-  controls. The blur button adds a blur clip at the playhead.
+  controls. The blur and text buttons add a blur or a text clip at the playhead. Type a text clip's
+  words and pick its size, colours, outline and pill in Effect Controls (or double-click it).
 - **Export** (top right) renders an MP4 into the project's `Exports` folder.
 
 | Shortcut | What it does |

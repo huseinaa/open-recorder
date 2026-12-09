@@ -3,17 +3,19 @@
 // canvas edges and centre, and a small bar for mask, fit and crop. Press on any layer to pick it and
 // drag it in one go; drag a corner to scale it (Shift: free), a side to stretch it, hold Alt to move
 // without snapping. Escape while dragging puts it back.
-// Crop mode (the crop button, or double-click the layer): the box stays put and the picture moves
-// inside it. Drag to slide the picture, scroll or use the slider to zoom. Enter, Escape or a
+// Crop mode (the crop button, or double-click the layer): drag the crop handles on the edges and
+// corners to cut the picture's sides off (the picture stays still, a normal crop), drag inside to
+// slide the picture in its frame, scroll or use the slider to zoom it. Enter, Escape or a
 // double-click leaves crop mode.
 import { edit } from '../bridge.js';
 import { h, iconButton } from '../dom.js';
-import { canvasSize, focusClip, linkedIds, picture, set, state } from '../store.js';
+import { canvasSize, focusClip, keepPicture, linkedIds, picture, pictureRect, set, state } from '../store.js';
 
 const SNAP_PX = 8;
 const MIN = 0.03;
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
-const ZOOM_MIN = 0.2, ZOOM_MAX = 8;
+const ZOOM_MIN = 0.2, ZOOM_MAX = 20;
+const CROP_MIN_PX = 16;   // the smallest a cropped box gets, in canvas pixels
 
 export class Handles {
   constructor(overlay, player, getScale) {
@@ -69,14 +71,16 @@ export class Handles {
     const t = this.current(clip);
     const cropping = this.crop === clip.id;
     const box = h('div', { class: `sel-box ${t.mask === 'circle' ? 'round' : ''} ${cropping ? 'crop' : ''}` },
-      ...(cropping ? [] : HANDLES.map(c => h('div', { class: `hd ${c}`, dataset: { corner: c } }))));
+      ...HANDLES.map(c => h('div', { class: `hd ${c} ${cropping ? 'cr' : ''}`, dataset: { corner: c },
+        title: cropping ? 'Drag to crop this side' : '' })));
     box.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
       const now = this.target();
       if (!now) return;
       if (this.double(e) && !e.target.dataset.corner) return this.toggleCrop(e, now.clip);
-      if (this.crop) this.startPan(e, now.clip);
-      else this.start(e, now.clip, e.target.dataset.corner || null);
+      const corner = e.target.dataset.corner || null;
+      if (this.crop) corner ? this.startCropEdge(e, now.clip, corner) : this.startPan(e, now.clip);
+      else this.start(e, now.clip, corner);
     });
     this.box = box;
     if (cropping) {
@@ -84,7 +88,7 @@ export class Handles {
       this.overlay.append(this.ghost);
     }
     this.overlay.append(box);
-    if (clip.effect !== 'blur') {
+    if (!clip.effect) {
       this.bar = cropping ? this.cropbar(clip, t) : this.minibar(clip, t);
       this.overlay.append(this.bar);
     }
@@ -192,7 +196,7 @@ export class Handles {
   }
 
   wheel(e) {
-    if (!this.crop) return;
+    if (!this.crop || e.shiftKey || e.ctrlKey) return;      // Shift + scroll zooms the view instead
     const found = this.target();
     if (!found || found.clip.id !== this.crop) return;
     e.preventDefault();
@@ -215,6 +219,7 @@ export class Handles {
   toggleCrop(e, clip) {
     e.preventDefault();
     e.stopPropagation();
+    if (clip?.effect === 'text') return editText();
     if (this.crop) this.exitCrop();
     else if (this.dims(clip)) this.enterCrop(clip.id);
   }
@@ -302,7 +307,7 @@ export class Handles {
         t.x = from.x + dx; t.y = from.y + dy;
         if (!ev.altKey) snapMove(t, s, W, H);
       } else {
-        resize(t, from, corner, dx, dy, clip.effect === 'blur' || ev.shiftKey, aspect, W, H);
+        resize(t, from, corner, dx, dy, Boolean(clip.effect) || ev.shiftKey, aspect, W, H);
       }
       g.current = t;
       this.player.preview(clip.id, t);
@@ -319,6 +324,44 @@ export class Handles {
     if (!g) return;
     g.current = from;
     this.place(from);
+  }
+
+  // Crop mode, a normal crop: move one edge (or two, from a corner) of the box over the picture. The
+  // picture keeps its place and size; the box never reaches past the picture's own edges.
+  startCropEdge(e, clip, corner) {
+    const d = this.dims(clip);
+    if (!d) return;
+    this.commitCrop();
+    const [W, H] = canvasSize();
+    const s = this.getScale();
+    const from = { ...this.current(clip) };
+    const P = pictureRect(from, d[0], d[1], W, H);
+    const b0 = { l: from.x * W, t: from.y * H, r: (from.x + from.w) * W, b: (from.y + from.h) * H };
+    // the picture's edges, or the box's own when it already reaches past them (no jump on the first move)
+    const lim = { l: Math.min(P.x, b0.l), t: Math.min(P.y, b0.t), r: Math.max(P.x + P.w, b0.r), b: Math.max(P.y + P.h, b0.b) };
+    const x0 = e.clientX, y0 = e.clientY;
+    const g = this.track(e, ev => {
+      const dx = (ev.clientX - x0) / s, dy = (ev.clientY - y0) / s;
+      let { l, t, r, b } = b0;
+      if (corner.includes('w')) l = clamp(b0.l + dx, lim.l, b0.r - CROP_MIN_PX);
+      if (corner.includes('e')) r = clamp(b0.r + dx, b0.l + CROP_MIN_PX, lim.r);
+      if (corner.includes('n')) t = clamp(b0.t + dy, lim.t, b0.b - CROP_MIN_PX);
+      if (corner.includes('s')) b = clamp(b0.b + dy, b0.t + CROP_MIN_PX, lim.b);
+      const next = keepPicture(from, d[0], d[1], W, H, { x: l, y: t, w: r - l, h: b - t }, P);
+      next.zoom = clamp(next.zoom, ZOOM_MIN, ZOOM_MAX);
+      g.current = next;
+      this.player.preview(clip.id, next);
+      this.place(next);
+    }, async commit => {
+      const t = g.current || from;
+      const changed = ['x', 'y', 'w', 'h'].some(k => Math.abs(t[k] - from[k]) > 1e-5);
+      if (commit && changed) {
+        await edit([{ op: 'set_transform', clips: [clip.id], x: t.x, y: t.y, w: t.w, h: t.h,
+          zoom: t.zoom, pan_x: t.pan_x, pan_y: t.pan_y }], 'Crop');
+      }
+      this.player.preview(clip.id, null);
+    });
+    if (g) g.current = from;
   }
 
   // Crop mode: slide the picture inside the box. The box does not move.
@@ -350,6 +393,15 @@ export class Handles {
     });
     if (g) g.current = from;
   }
+}
+
+// Double-click a text clip: type its words in Effect Controls.
+function editText() {
+  set({ sideTab: 'inspector' });
+  setTimeout(() => {
+    const box = document.querySelector('.fx textarea.text-words');
+    if (box) { box.focus(); box.select(); }
+  }, 60);
 }
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));

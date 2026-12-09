@@ -34,6 +34,10 @@ Ops (use only the ids listed in the prompt; never invent a clip, lane or media i
   insert=true splits crossing clips and makes room across all unlocked lanes; add_lane [kind] [index];
   set_lane lane [name] [hidden] [muted] [locked]
 - add_blur start end [x y w h] [strength]; set_blur clips strength
+- add_text start end text [x y w h] [style] [lane]; set_text clips [text] [style]: words on the canvas
+  (captions, titles). *word* colours one word with the accent. style keys: font (Tajawal or Inter),
+  size (fraction of the canvas's shorter side, 0.054 is a caption), color, accent, outline (fraction of
+  the font size, 0 = none), shadow, background (a colour for a pill behind the words, "" = none), align
 - detach_audio clip; set_volume clips volume (1 = normal, 0 = silent)
 - set_transform clips [x y w h] [fit] [opacity] [zoom pan_x pan_y]: zoom (1 = normal, 2 = twice as big)
   and pan (0 to 1, 0.5 = centred; pan_y 0 = the top of the picture, 1 = the bottom) crop the picture
@@ -127,6 +131,8 @@ def describe_project(project: Project) -> list[str]:
             bits = [f"{fmt(c.start)}-{fmt(c.end)}"]
             if c.effect == "blur":
                 bits.append(f"blur strength {c.strength:g}")
+            elif c.effect == "text":
+                bits.append(f"text {c.text!r}" + (f" style {c.style}" if c.style else ""))
             else:
                 bits.append(f"{c.media} file {fmt(c.src_in)}-{fmt(c.src_out)}")
                 bits.append("sound" if c.audio else "no sound")

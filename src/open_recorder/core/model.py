@@ -13,7 +13,7 @@ ASPECTS: dict[str, tuple[int, int]] = {
     "1:1": (1080, 1080),
     "4:5": (1080, 1350),
 }
-LANE_KINDS = ("video", "audio", "blur")
+LANE_KINDS = ("video", "audio", "blur", "text")
 MASKS = ("none", "circle", "square")
 FITS = ("contain", "cover")
 MEDIA_KINDS = ("video", "image", "audio")
@@ -70,9 +70,11 @@ class Clip:
     transform: Transform = field(default_factory=Transform)
     link: str = ""            # clips sharing a link id are cut, moved and deleted together
     strength: float = 20.0    # blur clips only
-    effect: str = ""          # blur, or empty for source media
+    effect: str = ""          # blur, text, or empty for source media
     role: str = ""            # face or screen; travels with the clip between lanes
     explicit_link: bool = False
+    text: str = ""            # text clips only: the words (*word* in the accent colour)
+    style: dict = field(default_factory=dict)  # text clips only: see core/text.py DEFAULTS
 
     @property
     def duration(self) -> float:

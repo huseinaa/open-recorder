@@ -35,7 +35,7 @@ def test_set_transform_crops_without_moving_the_box():
     assert (t.x, t.y, t.w, t.h) == (0.1, 0.1, 0.3, 0.3)
     assert (t.zoom, t.pan_x, t.pan_y) == (0.7, 0.4, 1.0)       # pan is held inside 0 to 1
     p, _ = apply(p, [{"op": "set_transform", "clips": ["c1"], "zoom": 50}])
-    assert p.find("c1")[1].transform.zoom == 8.0
+    assert p.find("c1")[1].transform.zoom == 20.0
 
 
 def test_uncropped_graph_is_unchanged():

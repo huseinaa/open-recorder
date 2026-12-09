@@ -43,7 +43,7 @@ version = { attr = "open_recorder.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-open_recorder = ["assets/*.ico", "assets/*.svg", "assets/*.png", "editor/ui/img/*.svg", "editor/ui/*.html", "editor/ui/css/*.css", "editor/ui/js/*.js", "editor/ui/js/*/*.js"]
+open_recorder = ["assets/*.ico", "assets/*.svg", "assets/*.png", "editor/ui/img/*.svg", "editor/ui/*.html", "editor/ui/css/*.css", "editor/ui/js/*.js", "editor/ui/js/*/*.js", "editor/ui/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

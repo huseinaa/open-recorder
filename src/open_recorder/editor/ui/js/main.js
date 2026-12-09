@@ -6,6 +6,7 @@ import { toast } from './dom.js';
 import { openState, showStart } from './nav.js';
 import { install } from './shortcuts.js';
 import { loadState, set, state } from './store.js';
+import { installFonts } from './text.js';
 
 let refreshTimer = 0;
 function refreshSoon() {
@@ -48,6 +49,8 @@ function wireEvents() {
     window.dispatchEvent(new CustomEvent('or-files-dropped', { detail: p }));
   });
 }
+
+installFonts();
 
 async function boot() {
   install();

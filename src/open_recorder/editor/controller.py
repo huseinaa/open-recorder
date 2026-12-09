@@ -264,6 +264,35 @@ class Controller:
             self.window.restore()
 
     # ---------- export ----------
+    # ---------- text clips: the page draws them, Python keeps the images for the export ----------
+    def text_jobs(self) -> list[dict]:
+        """The text clips whose image is not drawn yet (one entry per distinct look)."""
+        from ..core import text as texts
+        s = self.need()
+        with s.lock:
+            cw, ch = s.project.sequence.size
+            specs = {}
+            for lane, clip in s.project.clips():
+                if clip.effect == "text" and clip.text.strip() and not lane.hidden:
+                    sp = texts.spec(clip, cw, ch)
+                    specs.setdefault(sp["key"], sp)
+        folder = s.files.cache / "text"
+        return [sp for k, sp in specs.items() if not (folder / f"{k}.png").exists()]
+
+    def text_put(self, key: str, data_url: str) -> None:
+        import base64
+        import re
+        if not re.fullmatch(r"[0-9a-f]{20}", str(key)):
+            raise ValueError("bad text key")
+        head, _, body = str(data_url).partition(",")
+        if head != "data:image/png;base64":
+            raise ValueError("the text image must be a PNG")
+        folder = self.need().files.cache / "text"
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / f"{key}.tmp"
+        tmp.write_bytes(base64.b64decode(body))
+        os.replace(tmp, folder / f"{key}.png")
+
     def export_start(self, name: str, quality: str) -> dict:
         s = self.need()
         if self.export_job and self.export_job.proc and self.export_job.proc.poll() is None:

@@ -6,7 +6,7 @@ from ..core.layout import LAYOUTS
 from ..core.model import ASPECTS, FITS, LANE_KINDS, MASKS
 
 AI_OPS = ["cut_range", "split", "delete", "ripple_delete", "trim", "move", "move_clips", "add_clip", "add_recording",
-          "add_lane", "set_lane", "add_blur", "set_blur", "detach_audio", "set_transform", "set_mask",
+          "add_lane", "set_lane", "add_blur", "set_blur", "add_text", "set_text", "detach_audio", "set_transform", "set_mask",
           "reset_layout", "set_layout", "set_volume", "set_sequence", "link", "unlink"]
 
 _num = {"type": "number"}
@@ -24,7 +24,7 @@ OP_SCHEMA = {
         "ripple": _bool, "insert": _bool, "link": _bool, "relayout": _bool, "hidden": _bool, "muted": _bool, "locked": _bool,
         "x": _num, "y": _num, "w": _num, "h": _num, "opacity": _num, "radius": _num,
         "zoom": _num, "pan_x": _num, "pan_y": _num,
-        "strength": _num, "volume": _num, "index": {"type": "integer"}, "name": _str,
+        "strength": _num, "volume": _num, "text": _str, "style": {"type": "object"}, "index": {"type": "integer"}, "name": _str,
         "kind": {"type": "string", "enum": list(LANE_KINDS)},
         "mask": {"type": "string", "enum": list(MASKS)},
         "fit": {"type": "string", "enum": list(FITS)},

@@ -147,6 +147,15 @@ class Api:
         return self._ctl.record()
 
     @safe
+    def text_jobs(self):
+        return {"jobs": self._ctl.text_jobs()}
+
+    @safe
+    def text_put(self, key, data_url):
+        self._ctl.text_put(key, data_url)
+        return {"ok": True}
+
+    @safe
     def export_start(self, name, quality="normal"):
         return self._ctl.export_start(name, quality)
 

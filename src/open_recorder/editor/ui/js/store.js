@@ -108,6 +108,28 @@ export function picture(t, mw, mh, bw, bh) {
   return { x: (bw - w) * (t.pan_x ?? 0.5), y: (bh - h) * (t.pan_y ?? 0.5), w, h };
 }
 
+// The picture's rectangle on the canvas, in canvas pixels (the box plus where the crop puts it).
+export function pictureRect(t, mw, mh, W, H) {
+  const p = picture(t, mw, mh, t.w * W, t.h * H);
+  return { x: t.x * W + p.x, y: t.y * H + p.y, w: p.w, h: p.h };
+}
+
+// A normal crop: a new box (canvas pixels) with the picture left exactly where it is (rect P). The
+// zoom and pan are worked out so the picture does not move or scale.
+export function keepPicture(t, mw, mh, W, H, box, P) {
+  const base = t.fit === 'cover' ? Math.max(box.w / mw, box.h / mh) : Math.min(box.w / mw, box.h / mh);
+  const pan = (pos, size, at, len) => Math.abs(size - len) > 0.5 ? Math.min(1, Math.max(0, (at - pos) / (size - len))) : 0.5;
+  return { ...t, x: box.x / W, y: box.y / H, w: box.w / W, h: box.h / H, zoom: P.w / (mw * base),
+    pan_x: pan(box.x, box.w, P.x, P.w), pan_y: pan(box.y, box.h, P.y, P.h) };
+}
+
+// How much of each side of the picture the box cuts off, as fractions of the picture.
+export function cropEdges(t, mw, mh, W, H) {
+  const P = pictureRect(t, mw, mh, W, H);
+  return { P, l: (t.x * W - P.x) / P.w, r: (P.x + P.w - (t.x + t.w) * W) / P.w,
+    t: (t.y * H - P.y) / P.h, b: (P.y + P.h - (t.y + t.h) * H) / P.h };
+}
+
 export function isCropped(t) {
   return Math.abs((t.zoom ?? 1) - 1) > 1e-6 || Math.abs((t.pan_x ?? 0.5) - 0.5) > 1e-6 || Math.abs((t.pan_y ?? 0.5) - 0.5) > 1e-6;
 }
@@ -118,6 +140,7 @@ export function canvasSize(p = state.project) {
 
 export function clipKind(lane, clip) {
   if (clip.effect === 'blur') return 'blur';
+  if (clip.effect === 'text') return 'text';
   if (!clip.video) return 'audio';
   const m = state.media[clip.media];
   if (m?.role === 'camera' || clip.role === 'face') return 'face';

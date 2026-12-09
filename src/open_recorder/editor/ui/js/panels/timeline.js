@@ -28,6 +28,8 @@ export function mount(el) {
     onclick: () => edit([{ op: 'add_lane' }], 'Add lane') });
   const addBlur = iconButton('blur', 'Add blur at the playhead (3 s)', () =>
     edit([{ op: 'add_blur', start: state.playhead, end: state.playhead + 3 }], 'Add blur'));
+  const addText = iconButton('text', 'Add text at the playhead (3 s)', () =>
+    edit([{ op: 'add_text', start: state.playhead, end: state.playhead + 3, text: 'Your text' }], 'Add text'));
 
   const heads = h('div', { class: 'tl-heads-inner' });
   const rulerCanvas = h('canvas');
@@ -43,7 +45,7 @@ export function mount(el) {
     h('div', { class: 'tl-toolbar' }, ...toolBtns, h('span', { class: 'sep' }), snapBtn, linkBtn, h('span', { class: 'sep' }),
       iconButton('split', 'Split at the playhead (S)', splitAtPlayhead),
       iconButton('trash', 'Delete the selected clips (Delete, Shift+Delete to close the gap)', () => deleteSelected(false)),
-      h('span', { class: 'sep' }), addLane, addBlur, h('span', { class: 'spacer' }),
+      h('span', { class: 'sep' }), addLane, addBlur, addText, h('span', { class: 'spacer' }),
       iconButton('zoomOut', 'Zoom out (-)', () => zoom(0.8)), slider, iconButton('zoomIn', 'Zoom in (+)', () => zoom(1.25)),
       h('button', { class: 'btn ghost', onclick: fitAll, title: 'Fit the whole timeline' }, 'Fit'),
       h('span', { class: 'sep' }), tc),

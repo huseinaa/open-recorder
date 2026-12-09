@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 
 from .. import layout
-from ..model import FITS, IMAGE_SECONDS, Clip, Media, Project, new_id
+from ..model import FITS, IMAGE_SECONDS, Clip, Media, Project, Transform, new_id
 from ..timeline import is_free, lane_end
 from .lanes import make_lane
 from .registry import OpError, op
@@ -175,6 +175,29 @@ def add_blur(p: Project, start: float, end: float, x: float | None = None, y: fl
                 video=True, audio=False, effect="blur", transform=box, strength=max(1.0, min(float(strength), 100.0)))
     insert_clip(target, clip)
     return f"added a blur from {start:.2f}s to {end:.2f}s ({clip.id})"
+
+
+@op("add_text")
+def add_text(p: Project, start: float, end: float, text: str, x: float | None = None, y: float | None = None,
+             w: float | None = None, h: float | None = None, style: dict | None = None, lane: str | None = None):
+    """Words on the canvas between start and end, in a box (fractions of the canvas, a band across
+    the lower middle by default). *word* colours a word with the accent; style: see core/text.py."""
+    from .. import text as texts
+    start, end = max(0.0, float(start)), float(end)
+    if end - start < 0.05:
+        raise OpError("add_text needs end after start")
+    box = Transform(x=0.0, y=0.62, w=1.0, h=0.1, fit="contain")
+    for key, value in (("x", x), ("y", y), ("w", w), ("h", h)):
+        if value is not None:
+            setattr(box, key, min(max(float(value), -1.0), 2.0) if key in ("x", "y") else min(max(float(value), 0.02), 3.0))
+    target = get_lane(p, lane) if lane else _free_lane(p, "text", start, end)
+    if target.locked:
+        raise OpError("a locked lane cannot change")
+    clip = Clip(id=new_id("clip"), media="", start=r(start), src_in=0.0, src_out=r(end - start),
+                video=True, audio=False, effect="text", transform=box, text=str(text),
+                style={k: v for k, v in texts.normalize(style).items() if v != texts.DEFAULTS[k]})
+    insert_clip(target, clip)
+    return f"added text from {start:.2f}s to {end:.2f}s ({clip.id})"
 
 
 @op("detach_audio")

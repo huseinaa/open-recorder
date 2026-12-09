@@ -37,7 +37,7 @@ def set_transform(p: Project, clips, x: float | None = None, y: float | None = N
         if opacity is not None:
             t.opacity = _clamp(opacity, 0.0, 1.0)
         if zoom is not None:
-            t.zoom = _clamp(zoom, 0.2, 8.0)
+            t.zoom = _clamp(zoom, 0.2, 20.0)
         for key, value in (("pan_x", pan_x), ("pan_y", pan_y)):
             if value is not None:
                 setattr(t, key, _clamp(value, 0.0, 1.0))
@@ -112,7 +112,7 @@ def reset_layout(p: Project, clips=None):
     screens = has_screen(p)
     for lane, clip in targets:
         m = p.media.get(clip.media)
-        if clip.effect == "blur" or m is None:
+        if clip.effect in ("blur", "text") or m is None:
             continue
         clip.transform = layout.for_media(p.sequence, m, p.clip_role(clip), screens)
     return f"reset the layout of {len(targets)} clip(s)"
@@ -123,6 +123,24 @@ def set_volume(p: Project, clips, volume: float):
     for cid in ids(clips):
         _, clip = get(p, cid)
         clip.volume = _clamp(volume, 0.0, 2.0)
+    return None
+
+
+@op("set_text")
+def set_text(p: Project, clips, text: str | None = None, style: dict | None = None):
+    """Change a text clip's words and/or style (the style keys given are merged into its own)."""
+    from .. import text as texts
+    for cid in ids(clips):
+        lane, clip = get(p, cid)
+        if clip.effect != "text":
+            raise OpError(f"{cid} is not a text clip")
+        if lane.locked:
+            raise OpError("a locked lane cannot change")
+        if text is not None:
+            clip.text = str(text)
+        if style:
+            full = texts.normalize({**clip.style, **style})
+            clip.style = {k: v for k, v in full.items() if v != texts.DEFAULTS[k]}
     return None
 
 

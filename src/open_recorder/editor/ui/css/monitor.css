@@ -1,7 +1,7 @@
 /* The Program monitor: canvas header, the stage with its layers and handles, the transport. */
 .mon-head .aspect-pick { height: 24px; width: auto; padding: 0 6px; }
 .mon-body { flex: 1; min-height: 0; display: grid; place-items: center; background: var(--ground); position: relative; overflow: hidden; }
-.stage-wrap { position: relative; box-shadow: 0 0 0 1px var(--line-strong), 0 10px 40px rgba(0, 0, 0, 0.5); }
+.stage-wrap { position: absolute; box-shadow: 0 0 0 1px var(--line-strong), 0 10px 40px rgba(0, 0, 0, 0.5); }
 .stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: #000; overflow: hidden; }
 .layer { position: absolute; overflow: hidden; }
 .layer video, .layer img { width: 100%; height: 100%; display: block; object-fit: contain; pointer-events: none; }
@@ -42,3 +42,17 @@ body.canvas-dragging, body.canvas-dragging * { user-select: none; }
 .transport .controls { display: flex; gap: 2px; }
 .transport .controls .play { width: 34px; height: 34px; color: var(--text); }
 .transport .controls .play svg { width: 20px; height: 20px; }
+.zoom-badge { height: 24px; padding: 0 8px; font-size: var(--fs-sm); color: var(--muted); min-width: 44px; }
+.zoom-badge.on { color: var(--text); }
+.mon-body.panning { cursor: grabbing; }
+/* Crop handles: white bars on the edges and corners, like any crop tool */
+.sel-box .hd.cr { background: #fff; border: none; border-radius: 1px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); }
+.sel-box .hd.cr.n, .sel-box .hd.cr.s { width: 28px; height: 5px; left: calc(50% - 14px); }
+.sel-box .hd.cr.n { top: -3px; } .sel-box .hd.cr.s { bottom: -3px; }
+.sel-box .hd.cr.e, .sel-box .hd.cr.w { width: 5px; height: 28px; top: calc(50% - 14px); }
+.sel-box .hd.cr.w { left: -3px; } .sel-box .hd.cr.e { right: -3px; }
+.sel-box .hd.cr.nw, .sel-box .hd.cr.ne, .sel-box .hd.cr.sw, .sel-box .hd.cr.se { width: 16px; height: 16px; background: none; box-shadow: none; }
+.sel-box .hd.cr.nw { left: -3px; top: -3px; border-left: 5px solid #fff; border-top: 5px solid #fff; }
+.sel-box .hd.cr.ne { right: -3px; top: -3px; border-right: 5px solid #fff; border-top: 5px solid #fff; }
+.sel-box .hd.cr.sw { left: -3px; bottom: -3px; border-left: 5px solid #fff; border-bottom: 5px solid #fff; }
+.sel-box .hd.cr.se { right: -3px; bottom: -3px; border-right: 5px solid #fff; border-bottom: 5px solid #fff; }

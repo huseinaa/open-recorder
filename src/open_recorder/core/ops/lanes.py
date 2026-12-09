@@ -8,7 +8,7 @@ from .util import get_lane
 
 def default_index(p: Project, kind: str) -> int:
     """Keep legacy placement hints for callers; every lane accepts every clip type."""
-    if kind == "blur":
+    if kind in ("blur", "text"):
         return 0
     if kind == "audio":
         return len(p.lanes)

@@ -818,7 +818,7 @@ def verify_canvas_gestures(page, ctl, pump, shot):
     pump(400)
     assert page.locator('.sel-box.crop').count() == 0 and page.locator('.sel-box').count() == 1, 'Enter leaves crop mode'
     shot('07e-cropped')
-    zoom_field = page.locator('.fx-section', has_text='Crop').locator('input.scrub').first
+    zoom_field = page.locator('.fx-row', has_text='Zoom').locator('input.scrub').first
     zoom_field.fill('100')
     zoom_field.press('Enter')
     pump(500)
@@ -829,6 +829,129 @@ def verify_canvas_gestures(page, ctl, pump, shot):
     t_undo = clip(face.id).transform
     assert (t_undo.zoom, t_undo.pan_x, t_undo.pan_y) == (1.0, 0.5, 0.5), ('crop undo', t_undo)
     print('canvas crop checks passed')
+
+
+def verify_text_clips(page, ctl, pump, shot, out):
+    """A text clip from the toolbar, typed in Effect Controls, moved on the canvas, drawn for export."""
+    page.evaluate("""async () => { const { set } = await import('./js/store.js'); set({ playhead: 1, selection: [] }); }""")
+    pump(300)
+    before = {c.id for _, c in ctl.session.project.clips()}
+    page.click("[title='Add text at the playhead (3 s)']")
+    pump(600)
+    clip = next(c for _, c in ctl.session.project.clips() if c.id not in before)
+    assert clip.effect == 'text' and clip.media == '' and ctl.session.project.media.get('') is None
+    assert not any(k == '' for k in ctl.session.media_payload()), 'a text clip adds nothing to the Project bin'
+    page.evaluate("""async id => { const { set } = await import('./js/store.js'); set({ selection: [id], focus: id, sideTab: 'inspector' }); }""", clip.id)
+    pump(400)
+    words = 'لما بتفتح *Claude* ورح تبني'
+    page.fill('.fx textarea.text-words', words)
+    page.press('.fx textarea.text-words', 'Control+Enter')
+    pump(500)
+    clip = ctl.session.project.find(clip.id)[1]
+    assert clip.text == words, clip.text
+    html = page.locator(f'.layer.text[data-clip="{clip.id}"]').inner_html()
+    assert 'Claude' in html and "font-family:'Inter'" in html and '#2F6BFF' in html, html[:300]
+    page.locator('.fx-section', has_text='Pill').get_by_role('button', name='Blue').click()
+    pump(400)
+    assert ctl.session.project.find(clip.id)[1].style.get('background') == '#0051BD'
+    page.locator('.fx-section', has_text='Pill').get_by_role('button', name='None').click()
+    pump(400)
+    b = page.evaluate("cid => window.__orBox(cid)", clip.id)
+    y0 = ctl.session.project.find(clip.id)[1].transform.y
+    page.mouse.move(b['x'] + b['w'] / 2, b['y'] + b['h'] / 2)
+    page.mouse.down()
+    page.mouse.move(b['x'] + b['w'] / 2, b['y'] + b['h'] / 2 - 90, steps=10)
+    page.mouse.up()
+    pump(500)
+    assert ctl.session.project.find(clip.id)[1].transform.y < y0 - 0.05, 'text moves on the canvas'
+    shot('07f-text-clip')
+    # Draw it the way Export does and keep the image for a look.
+    jobs = api_call(page, 'text_jobs')['jobs']
+    assert len(jobs) == 1 and jobs[0]['text'] == words
+    page.evaluate("""async job => {
+        const { drawText } = await import('./js/text.js');
+        const url = await drawText(job);
+        return window.pywebview.api.text_put(job.key, url);
+    }""", jobs[0])
+    png = ctl.session.files.cache / 'text' / f"{jobs[0]['key']}.png"
+    assert png.exists() and api_call(page, 'text_jobs')['jobs'] == []
+    import shutil
+    shutil.copy(png, out / '07g-text-drawn.png')
+    print('text clip checks passed')
+
+
+def verify_crop_edges_and_view_zoom(page, ctl, pump, shot):
+    """A normal crop (handles cut the sides, the picture stays still) and the viewer zoom."""
+    face = next(c for lane in ctl.session.project.lanes for c in lane.clips
+                if c.role == 'face' and c.video and c.start <= 1 < c.end)
+    page.evaluate("""async id => { const { set } = await import('./js/store.js');
+        set({ playhead: 1, selection: [id], focus: id, sideTab: 'inspector' }); }""", face.id)
+    pump(400)
+    rect = lambda: page.evaluate("""async id => { const s = await import('./js/store.js');
+        const c = s.findClip(id).clip, m = s.state.media[c.media], [W, H] = s.canvasSize();
+        return s.pictureRect(c.transform, m.width, m.height, W, H); }""", face.id)
+    before, t0 = rect(), ctl.session.project.find(face.id)[1].transform
+    b = page.evaluate("cid => window.__orBox(cid)", face.id)
+    page.mouse.dblclick(b['x'] + b['w'] / 2, b['y'] + b['h'] / 2)
+    pump(400)
+    assert page.locator('.sel-box.crop .hd.cr').count() == 8, 'crop handles'
+    handle = page.locator('.sel-box.crop .hd.cr.w').bounding_box()
+    hx, hy = handle['x'] + handle['width'] / 2, handle['y'] + handle['height'] / 2
+    page.mouse.move(hx, hy); page.mouse.down(); page.mouse.move(hx + 30, hy, steps=8); page.mouse.up()
+    pump(500)
+    corner = page.locator('.sel-box.crop .hd.cr.se').bounding_box()
+    cx, cy = corner['x'] + corner['width'] - 4, corner['y'] + corner['height'] - 4
+    page.mouse.move(cx, cy); page.mouse.down(); page.mouse.move(cx - 20, cy - 25, steps=8); page.mouse.up()
+    pump(500)
+    t1 = ctl.session.project.find(face.id)[1].transform
+    after = rect()
+    assert t1.x > t0.x + 0.01 and t1.w < t0.w - 0.02 and t1.h < t0.h - 0.01, ('crop shrinks the box', t0, t1)
+    assert all(abs(after[k] - before[k]) < 1.0 for k in 'xywh'), ('the picture must not move', before, after)
+    shot('07h-crop-edges')
+    page.keyboard.press('Enter')
+    pump(400)
+    left = page.locator('.fx-row', has_text='Left').locator('input.scrub').first
+    left.fill('25'); left.press('Enter')
+    pump(500)
+    edges = page.evaluate("""async id => { const s = await import('./js/store.js');
+        const c = s.findClip(id).clip, m = s.state.media[c.media], [W, H] = s.canvasSize();
+        const e = s.cropEdges(c.transform, m.width, m.height, W, H); return [e.l, e.r, e.t, e.b]; }""", face.id)
+    assert abs(edges[0] - 0.25) < 0.01, ('left crop typed', edges)
+    assert all(abs(rect()[k] - before[k]) < 1.0 for k in 'xywh'), 'typing a crop keeps the picture still'
+    for _ in range(3):
+        page.keyboard.press('Control+z'); pump(250)
+    t_back = ctl.session.project.find(face.id)[1].transform
+    assert abs(t_back.w - t0.w) < 1e-6 and abs(t_back.x - t0.x) < 1e-6, ('undo crop', t0, t_back)
+
+    # Viewer zoom: Shift + scroll at a point zooms there; the badge goes back to fit.
+    body = page.locator('.mon-body').bounding_box()
+    wrap0 = page.locator('.stage-wrap').bounding_box()
+    px, py = wrap0['x'] + wrap0['width'] * 0.3, wrap0['y'] + wrap0['height'] * 0.6
+    u = ((px - wrap0['x']) / wrap0['width'], (py - wrap0['y']) / wrap0['height'])
+    page.mouse.move(px, py)
+    page.keyboard.down('Shift')
+    page.mouse.wheel(0, -500)
+    page.keyboard.up('Shift')
+    pump(400)
+    wrap1 = page.locator('.stage-wrap').bounding_box()
+    assert wrap1['width'] > wrap0['width'] * 1.5, ('zoomed in', wrap0, wrap1)
+    u1 = ((px - wrap1['x']) / wrap1['width'], (py - wrap1['y']) / wrap1['height'])
+    assert abs(u1[0] - u[0]) < 0.01 and abs(u1[1] - u[1]) < 0.01, ('the point under the mouse stays', u, u1)
+    assert page.locator('.zoom-badge').inner_text().endswith('%')
+    assert ctl.session.project.find(face.id)[1].transform == t_back, 'viewer zoom never changes the video'
+    page.mouse.wheel(0, 120)                 # zoomed: plain scroll moves the view
+    pump(300)
+    assert page.locator('.stage-wrap').bounding_box()['y'] < wrap1['y'] - 50
+    shot('07i-view-zoom')
+    page.click('.zoom-badge')
+    pump(300)
+    wrap2 = page.locator('.stage-wrap').bounding_box()
+    assert abs(wrap2['width'] - wrap0['width']) < 1 and page.locator('.zoom-badge').inner_text() == 'Fit'
+    print('crop edge and viewer zoom checks passed')
+
+
+def api_call(page, name, *args):
+    return page.evaluate("([n, a]) => window.pywebview.api[n](...a)", [name, list(args)])
 
 
 def main(out_dir: str, ai: bool = False) -> int:
@@ -917,6 +1040,8 @@ def main(out_dir: str, ai: bool = False) -> int:
         pump(800)
         shot("07-vertical")
         verify_canvas_gestures(page, ctl, pump, shot)
+        verify_text_clips(page, ctl, pump, shot, out)
+        verify_crop_edges_and_view_zoom(page, ctl, pump, shot)
 
         # blur clip
         page.click("[title='Add blur at the playhead (3 s)']")

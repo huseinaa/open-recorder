@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core import Clip, Media, Project
+from ..core import text as texts
 from ..core.layout import picture
 from .masks import MaskSpec
 
@@ -84,12 +85,13 @@ def blur_box(clip: Clip, cw: int, ch: int) -> tuple[int, int, int, int]:
 
 def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
           ffmpeg_exe: str = "ffmpeg", audio_bitrate: str = "192k", video: bool = True, audio: bool = True,
-          frames: int | None = None, audio_args: list[str] | None = None) -> Plan:
+          frames: int | None = None, audio_args: list[str] | None = None, text_dir: Path | None = None) -> Plan:
     """video=False: the sound only (no canvas, no picture inputs). audio=False: the picture only.
     frames: build a picture slice of exactly this many frames. Its clips are active for the entire
     slice, even when the source trim provides slightly less footage than its assigned frames."""
     cw, ch = project.sequence.size
     fps = project.sequence.fps
+    text_dir = Path(text_dir) if text_dir else Path(masks_dir).parent / "text"
     total = project.duration if frames is None else frames / fps
     if total <= 0:
         raise ValueError("there is nothing on the timeline to export")
@@ -121,6 +123,22 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
                 chains.append(f"[{base}]split=2[k{n}a][k{n}b];"
                               f"[k{n}b]crop={w}:{h}:{x}:{y},gblur=sigma={clip.strength / 2:.1f}[k{n}c];"
                               f"[k{n}a][k{n}c]overlay={x}:{y}:{when}[b{n}]")
+                base, n = f"b{n}", n + 1
+                continue
+            if clip.effect == "text":
+                if lane.hidden or not want_video or end <= first or not clip.text.strip():
+                    continue
+                png = text_dir / f"{texts.spec(clip, cw, ch)['key']}.png"
+                if not png.exists():
+                    raise ValueError("A text clip has not been drawn yet. Export from the Open Recorder editor, "
+                                     "which draws the text first")
+                idx = add_input(["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.3f}", "-i", str(png)])
+                t = clip.transform
+                v = f"[{idx}:v]setpts=PTS-STARTPTS,fps={fps},format=rgba"
+                if t.opacity < 0.999:
+                    v += f",colorchannelmixer=aa={t.opacity:.3f}"
+                chains.append(f"{v},settb=1/{fps},setpts=PTS+{first}[v{n}]")
+                chains.append(f"[{base}][v{n}]overlay=x={round(t.x * cw)}:y={round(t.y * ch)}:eof_action=repeat:{when}[b{n}]")
                 base, n = f"b{n}", n + 1
                 continue
             m = project.media.get(clip.media)
