@@ -62,6 +62,7 @@ class Controller:
         self.root.mkdir(parents=True, exist_ok=True)
         POSTERS.mkdir(parents=True, exist_ok=True)
         self.server.allowed.folder(POSTERS)
+        self.cfg.sync_recent()   # projects added from outside while the editor was open
         listed = Library(self.root).projects(extra=list(self.cfg.recent))
         missing = []
         for p in listed:

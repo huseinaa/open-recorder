@@ -62,6 +62,7 @@ class Settings:
 
     def __post_init__(self):
         self._path = DEFAULT_CONFIG
+        self._recent_base = dict(self.recent)   # the recent list as last read from or written to disk
 
     @property
     def path(self) -> Path:
@@ -105,7 +106,34 @@ class Settings:
                 log.warning(f"setting {f.name}={value!r} is not a {want.__name__}, using {getattr(defaults, f.name)!r}")
         settings = cls(**values)
         settings._path = path
+        settings._recent_base = dict(settings.recent)
         return settings
+
+    def _disk_recent(self) -> dict | None:
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+            recent = data.get("recent") if isinstance(data, dict) else None
+            return recent if isinstance(recent, dict) else None
+        except (ValueError, OSError):
+            return None
+
+    def sync_recent(self) -> None:
+        """Take in what another process (a skill, a second window) wrote to the recent list since this one
+        read it, keeping this one's own changes. Without it, a running editor wrote its old list back over
+        a project registered from outside, and that project vanished from the start screen."""
+        disk = self._disk_recent()
+        if disk is None:
+            return
+        base, mine = self._recent_base, self.recent
+        merged = dict(disk)
+        for k, v in mine.items():
+            if base.get(k) != v:
+                merged[k] = v                      # added or reopened here
+        for k in base:
+            if k not in mine:
+                merged.pop(k, None)                # removed here (deleted or renamed)
+        self.recent = dict(sorted(merged.items(), key=lambda kv: -kv[1]))
+        self._recent_base = dict(disk)
 
     def to_dict(self) -> dict:
         return {f.name: getattr(self, f.name) for f in fields(self)}
@@ -113,6 +141,8 @@ class Settings:
     def save(self) -> None:
         """Written to a temp file and renamed, so a crash never leaves half a settings file."""
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        self.sync_recent()
         tmp = self._path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.to_dict(), indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, self._path)
+        self._recent_base = dict(self.recent)

@@ -34,3 +34,29 @@ def test_broken_file_is_kept_aside(tmp_path):
     s = Settings.load(path)
     assert s.fps == 30
     assert (tmp_path / "config.broken.json").exists()
+
+
+def test_recent_from_another_process_survives_a_save(tmp_path):
+    path = tmp_path / "config.json"
+    Settings.load(path).save()
+    running = Settings.load(path)                      # the editor, open the whole time
+    outside = Settings.load(path)                      # a skill registering a moved project
+    outside.recent = {"B": 5.0}
+    outside.save()
+    running.editor = {"window": {"w": 1}}              # the editor saves something unrelated
+    running.save()
+    assert set(Settings.load(path).recent) == {"B"}
+
+
+def test_recent_keeps_own_changes_when_merging(tmp_path):
+    path = tmp_path / "config.json"
+    first = Settings.load(path)
+    first.recent = {"A": 1.0, "B": 2.0}
+    first.save()
+    running = Settings.load(path)
+    outside = Settings.load(path)
+    outside.recent = {**outside.recent, "C": 3.0}
+    outside.save()
+    running.recent = {"A": 9.0}                        # reopened A, deleted B
+    running.save()
+    assert Settings.load(path).recent == {"A": 9.0, "C": 3.0}
