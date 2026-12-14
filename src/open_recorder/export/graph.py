@@ -14,6 +14,32 @@ from ..core import Clip, Media, Project
 from ..core import text as texts
 from ..core.layout import picture
 from .masks import MaskSpec
+from .. import ffmpeg as _ff
+
+_ALPHA_DECODER: dict[str, list[str]] = {}
+
+
+def decoder_args(path: str) -> list[str]:
+    """A WebM made with transparency (VP8/VP9 + alpha) keeps it only through libvpx: ffmpeg's own
+    decoders drop the alpha, so the layer would cover what is under it. Other files: no change."""
+    if not path.lower().endswith(".webm"):
+        return []
+    if path not in _ALPHA_DECODER:
+        args: list[str] = []
+        try:
+            import json, subprocess
+            r = subprocess.run([_ff.FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                "stream=codec_name:stream_tags", "-of", "json", path],
+                               capture_output=True, text=True, timeout=20,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            st = (json.loads(r.stdout or "{}").get("streams") or [{}])[0]
+            tags = {k.lower(): v for k, v in (st.get("tags") or {}).items()}
+            if str(tags.get("alpha_mode", "")) == "1":
+                args = ["-c:v", {"vp9": "libvpx-vp9", "vp8": "libvpx"}.get(st.get("codec_name", ""), "libvpx-vp9")]
+        except Exception:
+            args = []
+        _ALPHA_DECODER[path] = args
+    return _ALPHA_DECODER[path]
 
 GRAPH_TOKEN = "{GRAPH}"
 
@@ -151,7 +177,8 @@ def build(project: Project, out: Path, video_args: list[str], masks_dir: Path,
             if m.kind == "image":
                 idx = add_input(["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.3f}", "-i", m.path])
             else:
-                idx = add_input(["-ss", f"{clip.src_in:.3f}", "-t", f"{dur:.3f}", "-i", m.path])
+                dec = decoder_args(m.path) if video else []
+                idx = add_input([*dec, "-ss", f"{clip.src_in:.3f}", "-t", f"{dur:.3f}", "-i", m.path])
             if video:
                 layer = place(clip, m, cw, ch)
                 v = f"[{idx}:v]setpts=PTS-STARTPTS,fps={fps},{layer.scale},setsar=1,format=rgba"
